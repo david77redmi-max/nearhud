@@ -8,9 +8,12 @@ import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gl.RenderPipelines;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.ChatScreen;
 import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.texture.NativeImage;
+import net.minecraft.client.texture.NativeImageBackedTexture;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.text.Text;
@@ -21,18 +24,26 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
+import java.util.UUID;
 
 public class NearHudClient implements ClientModInitializer {
     private static final double MAX_DISTANCE = 15.0;
-    private static final int PAD_X = 7;
+    private static final int MAX_PLAYERS = 15;
+    private static final int PAD_X = 8;
     private static final int PAD_Y = 5;
-    private static final float CORNER_RADIUS = 5.0F;
+    private static final int ROW_H = 12;
+    private static final float CORNER_RADIUS = 5.5F;
+    private static final int SS = 4;
     private static final float MIN_SCALE = 0.10F;
     private static final float MAX_SCALE = 2.00F;
     private static final float SCALE_STEP = 0.01F;
-    private static final String[] ARROWS = {"↑", "↗", "→", "↘", "↓", "↙", "←", "↖"};
 
     private static final String[] COLOR_NAMES = {"Белый", "Мята", "Небо", "Золото", "Розовый", "Фиолетовый"};
     private static final int[] COLOR_RGB = {0xFFFFFF, 0x69F0AE, 0x40C4FF, 0xFFD54F, 0xFF80AB, 0xB388FF};
@@ -42,38 +53,37 @@ public class NearHudClient implements ClientModInitializer {
     private static final Path CONFIG_PATH = FabricLoader.getInstance()
             .getConfigDir()
             .resolve("nearhud.properties");
-
     private static final KeyBinding.Category NEAR_CATEGORY =
             new KeyBinding.Category(Identifier.of("nearhud", "main"));
+    private static final Identifier CARD_TEX_ID = Identifier.of("nearhud", "card_bg");
+    private static final Identifier ARROW_TEX_ID = Identifier.of("nearhud", "smooth_arrow");
 
     private static KeyBinding toggleNearKey;
     private static boolean nearEnabled = true;
-
     private static float boxX = 6.0F;
     private static float boxY = 52.0F;
     private static float scale = 1.00F;
     private static int colorIndex = 1;
-
-    private static int lastBaseWidth = 140;
-    private static int lastBaseHeight = 20;
+    private static int lastBaseWidth = 150;
+    private static int lastBaseHeight = 22;
     private static boolean dragging = false;
     private static double dragOffsetX = 0.0;
     private static double dragOffsetY = 0.0;
-
     private static boolean colorMenuOpen = false;
     private static float menuX = 0.0F;
     private static float menuY = 0.0F;
 
+    private static NativeImageBackedTexture cardTexture;
+    private static int texW = -1;
+    private static int texH = -1;
+    private static NativeImageBackedTexture arrowTexture;
+    private static final Map<UUID, Float> smoothAngles = new HashMap<>();
+    private static long lastFrameNanos = System.nanoTime();
     @Override
     public void onInitializeClient() {
         loadConfig();
-
         toggleNearKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.nearhud.toggle",
-                InputUtil.Type.KEYSYM,
-                GLFW.GLFW_KEY_V,
-                NEAR_CATEGORY
-        ));
+                "key.nearhud.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_V, NEAR_CATEGORY));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (toggleNearKey.wasPressed()) {
@@ -82,10 +92,7 @@ public class NearHudClient implements ClientModInitializer {
                 colorMenuOpen = false;
                 saveConfig();
                 if (client.player != null) {
-                    client.player.sendMessage(
-                            Text.literal(nearEnabled ? "Near: ВКЛ" : "Near: ВЫКЛ"),
-                            true
-                    );
+                    client.player.sendMessage(Text.literal(nearEnabled ? "Near: ВКЛ" : "Near: ВЫКЛ"), true);
                 }
             }
         });
@@ -96,29 +103,23 @@ public class NearHudClient implements ClientModInitializer {
                 colorMenuOpen = false;
                 return;
             }
-
             ScreenMouseEvents.allowMouseClick(screen).register((s, click) -> {
-                if (!nearEnabled) {
-                    return true;
-                }
+                if (!nearEnabled) return true;
                 if (colorMenuOpen) {
-int picked = getMenuIndexAt(click.x(), click.y());
+                    int picked = getMenuIndexAt(click.x(), click.y());
                     if (picked >= 0 && click.button() == 0) {
                         colorIndex = picked;
                         colorMenuOpen = false;
                         saveConfig();
                         return false;
                     }
-                    if (!isInMenu(click.x(), click.y())) {
-                        colorMenuOpen = false;
-                    }
+                    if (!isInMenu(click.x(), click.y())) colorMenuOpen = false;
                 }
                 if (isHovered(click.x(), click.y())) {
                     if (click.button() == 1) {
                         colorMenuOpen = !colorMenuOpen;
                         menuX = clamp((float) click.x(), 2.0F, Math.max(2.0F, scaledWidth - MENU_WIDTH - 2.0F));
-                        float menuH = COLOR_NAMES.length * MENU_ITEM_H + 4;
-                        menuY = clamp((float) click.y(), 2.0F, Math.max(2.0F, scaledHeight - menuH - 2.0F));
+                        menuY = clamp((float) click.y(), 2.0F, Math.max(2.0F, scaledHeight - (COLOR_NAMES.length * MENU_ITEM_H + 4) - 2.0F));
                         return false;
                     }
                     if (click.button() == 0) {
@@ -130,8 +131,7 @@ int picked = getMenuIndexAt(click.x(), click.y());
                 }
                 return true;
             });
-
-            ScreenMouseEvents.allowMouseDrag(screen).register((s, click, deltaX, deltaY) -> {
+            ScreenMouseEvents.allowMouseDrag(screen).register((s, click, dx, dy) -> {
                 if (nearEnabled && dragging && click.button() == 0) {
                     boxX = clamp((float) (click.x() - dragOffsetX), 0.0F, Math.max(0.0F, scaledWidth - lastBaseWidth * scale));
                     boxY = clamp((float) (click.y() - dragOffsetY), 0.0F, Math.max(0.0F, scaledHeight - lastBaseHeight * scale));
@@ -139,7 +139,6 @@ int picked = getMenuIndexAt(click.x(), click.y());
                 }
                 return true;
             });
-
             ScreenMouseEvents.allowMouseRelease(screen).register((s, click) -> {
                 if (dragging && click.button() == 0) {
                     dragging = false;
@@ -148,10 +147,9 @@ int picked = getMenuIndexAt(click.x(), click.y());
                 }
                 return true;
             });
-
-            ScreenMouseEvents.allowMouseScroll(screen).register((s, mouseX, mouseY, horizontalAmount, verticalAmount) -> {
-                if (nearEnabled && isHovered(mouseX, mouseY) && verticalAmount != 0.0) {
-                    float dir = verticalAmount > 0.0 ? 1.0F : -1.0F;
+            ScreenMouseEvents.allowMouseScroll(screen).register((s, mx, my, hAmt, vAmt) -> {
+                if (nearEnabled && isHovered(mx, my) && vAmt != 0.0) {
+                    float dir = vAmt > 0.0 ? 1.0F : -1.0F;
                     scale = Math.round(clamp(scale + dir * SCALE_STEP, MIN_SCALE, MAX_SCALE) * 100.0F) / 100.0F;
                     boxX = clamp(boxX, 0.0F, Math.max(0.0F, scaledWidth - lastBaseWidth * scale));
                     boxY = clamp(boxY, 0.0F, Math.max(0.0F, scaledHeight - lastBaseHeight * scale));
@@ -164,162 +162,149 @@ int picked = getMenuIndexAt(click.x(), click.y());
 
         registerHud();
     }
-private static void registerHud() {
+
+    private record Entry(String name, String right, float angleDeg) {}
+
+    private static void registerHud() {
         HudRenderCallback.EVENT.register((drawContext, tickCounter) -> {
             MinecraftClient client = MinecraftClient.getInstance();
-            if (!nearEnabled || client.player == null || client.world == null || client.options.hudHidden) {
-                return;
-            }
+            if (!nearEnabled || client.player == null || client.world == null || client.options.hudHidden) return;
+            long now = System.nanoTime();
+            float dt = clamp((now - lastFrameNanos) / 1_000_000_000.0F, 0.001F, 0.1F);
+            lastFrameNanos = now;
 
-            PlayerEntity nearest = findNearestPlayer(client);
+            List<PlayerEntity> players = findNearbyPlayers(client);
             boolean inChat = client.currentScreen instanceof ChatScreen;
-            String line = nearest == null
-                    ? (inChat ? "Игрок  ↑ 0м (на уровне)" : null)
-                    : formatTargetLine(client.player, nearest);
-            if (line == null) {
-                return;
+            List<Entry> entries = new ArrayList<>();
+            for (PlayerEntity p : players) {
+                double targetYaw = Math.toDegrees(Math.atan2(p.getZ() - client.player.getZ(), p.getX() - client.player.getX())) - 90.0;
+                float goal = (float) wrapDegrees(targetYaw - client.player.getYaw());
+                float prev = smoothAngles.getOrDefault(p.getUuid(), goal);
+                float next = prev + (float) wrapDegrees(goal - prev) * clamp(dt * 16.0F, 0.0F, 1.0F);
+                smoothAngles.put(p.getUuid(), next);
+                int dy = (int) Math.round(p.getY() - client.player.getY());
+                String h = dy >= 3 ? "выше +" + dy : (dy <= -3 ? "ниже " + dy : "на уровне");
+                entries.add(new Entry(p.getName().getString(), Math.round(client.player.distanceTo(p)) + "м (" + h + ")", next));
             }
-
-            lastBaseWidth = client.textRenderer.getWidth(line) + PAD_X * 2;
-            lastBaseHeight = 9 + PAD_Y * 2;
-
-            var matrices = drawContext.getMatrices();
-            matrices.pushMatrix();
-            matrices.translate(boxX, boxY);
-            matrices.scale(scale, scale);
-
-            int accent = COLOR_RGB[colorIndex];
-            drawSmoothRoundedCard(drawContext, lastBaseWidth, lastBaseHeight, CORNER_RADIUS, accent);
-            drawContext.drawText(client.textRenderer, line, PAD_X, PAD_Y + 1, 0xFF000000 | accent, true);
-
-            matrices.popMatrix();
-
-            if (inChat && colorMenuOpen) {
-                drawColorMenu(drawContext, client);
+            if (entries.isEmpty()) {
+                if (!inChat) return;
+                entries.add(new Entry("Игрок", "0м (на уровне)", 0.0F));
             }
+            renderEntries(drawContext, client, entries, inChat);
         });
     }
+    private static void renderEntries(DrawContext ctx, MinecraftClient client, List<Entry> entries, boolean inChat) {
+        int maxW = 0;
+        for (Entry e : entries) {
+            int rowW = client.textRenderer.getWidth(e.name()) + 16 + client.textRenderer.getWidth(e.right());
+            if (rowW > maxW) maxW = rowW;
+        }
+        lastBaseWidth = maxW + PAD_X * 2;
+        lastBaseHeight = entries.size() * ROW_H + PAD_Y * 2 - 2;
+        int accent = COLOR_RGB[colorIndex];
+        ensureTextures(client, lastBaseWidth, lastBaseHeight, accent);
 
-    private static void drawSmoothRoundedCard(DrawContext ctx, int w, int h, float r, int accentRgb) {
+        var m = ctx.getMatrices();
+        m.pushMatrix();
+        m.translate(boxX, boxY);
+        m.scale(scale, scale);
+        ctx.drawTexture(RenderPipelines.GUI_TEXTURED, CARD_TEX_ID, 0, 0, 0.0F, 0.0F, lastBaseWidth, lastBaseHeight, lastBaseWidth, lastBaseHeight);
+
+        int argb = 0xFF000000 | accent;
+        for (int i = 0; i < entries.size(); i++) {
+            Entry e = entries.get(i);
+            int ry = PAD_Y + i * ROW_H;
+            ctx.drawText(client.textRenderer, e.name(), PAD_X, ry + 1, argb, true);
+            int ax = PAD_X + client.textRenderer.getWidth(e.name()) + 8;
+            m.pushMatrix();
+            m.translate(ax, ry + 5.0F);
+            m.rotate((float) Math.toRadians(e.angleDeg()));
+            ctx.drawTexture(RenderPipelines.GUI_TEXTURED, ARROW_TEX_ID, -5, -5, 0.0F, 0.0F, 10, 10, 10, 10, argb);
+            m.popMatrix();
+            ctx.drawText(client.textRenderer, e.right(), ax + 8, ry + 1, argb, true);
+        }
+        m.popMatrix();
+
+        if (inChat && colorMenuOpen) {
+            int mx = Math.round(menuX), my = Math.round(menuY), mh = COLOR_NAMES.length * MENU_ITEM_H + 4;
+            ctx.fill(mx, my, mx + MENU_WIDTH, my + mh, 0xE0121418);
+            for (int i = 0; i < COLOR_NAMES.length; i++) {
+                int iy = my + 2 + i * MENU_ITEM_H;
+                if (i == colorIndex) ctx.fill(mx + 2, iy, mx + MENU_WIDTH - 2, iy + MENU_ITEM_H, 0x33FFFFFF);
+                ctx.fill(mx + 5, iy + 3, mx + 11, iy + 9, 0xFF000000 | COLOR_RGB[i]);
+                ctx.drawText(client.textRenderer, COLOR_NAMES[i], mx + 15, iy + 2, 0xFFFFFFFF, true);
+            }
+        }
+    }
+
+    private static void ensureTextures(MinecraftClient client, int w, int h, int accentRgb) {
+        if (arrowTexture == null) {
+            int s = 32;
+            NativeImage aImg = new NativeImage(s, s, true);
+            for (int y = 0; y < s; y++) {
+                for (int x = 0; x < s; x++) {
+                    float px = (x + 0.5F) / s * 2.0F - 1.0F, py = (y + 0.5F) / s * 2.0F - 1.0F;
+                    boolean inside = py >= -0.78F && py <= 0.68F && Math.abs(px) <= (py + 0.78F) * 0.58F
+                            && !(py > 0.28F && Math.abs(px) < (py - 0.28F) * 0.9F);
+                    aImg.setColorArgb(x, y, inside ? 0xFFFFFFFF : 0x00000000);
+                }
+            }
+            arrowTexture = new NativeImageBackedTexture(() -> "nearhud_arrow", aImg);
+            client.getTextureManager().registerTexture(ARROW_TEX_ID, arrowTexture);
+        }
+        int iw = w * SS, ih = h * SS;
+        if (cardTexture == null || texW != iw || texH != ih) {
+            if (cardTexture != null) cardTexture.close();
+            cardTexture = new NativeImageBackedTexture(() -> "nearhud_card", new NativeImage(iw, ih, true));
+            client.getTextureManager().registerTexture(CARD_TEX_ID, cardTexture);
+            texW = iw;
+            texH = ih;
+        }
+        NativeImage img = cardTexture.getImage();
         float phase = (System.currentTimeMillis() % 2400L) / 2400.0F;
-        float perimeter = Math.max(1.0F, 2.0F * (w + h));
-
-        for (int py = 0; py < h; py++) {
-            for (int px = 0; px < w; px++) {
-                float d = roundedBoxSdf(px + 0.5F - w * 0.5F, py + 0.5F - h * 0.5F, w * 0.5F - 0.5F, h * 0.5F - 0.5F, r);
-                float outer = clamp(0.5F - d, 0.0F, 1.0F);
-                if (outer <= 0.01F) {
+        float bx = w * 0.5F - 0.5F, by = h * 0.5F - 0.5F, perim = Math.max(1.0F, 2.0F * (w + h));
+        for (int y = 0; y < ih; y++) {
+            float fy = (y + 0.5F) / SS;
+            for (int x = 0; x < iw; x++) {
+                float fx = (x + 0.5F) / SS;
+                float qx = Math.abs(fx - w * 0.5F) - bx + CORNER_RADIUS, qy = Math.abs(fy - h * 0.5F) - by + CORNER_RADIUS;
+                float d = (float) Math.hypot(Math.max(qx, 0.0F), Math.max(qy, 0.0F)) + Math.min(Math.max(qx, qy), 0.0F) - CORNER_RADIUS;
+                float outer = clamp(0.5F - d * SS * 0.5F, 0.0F, 1.0F);
+                if (outer <= 0.005F) {
+                    img.setColorArgb(x, y, 0);
                     continue;
                 }
-                float borderBand = clamp(1.15F - Math.abs(d + 0.55F), 0.0F, 1.0F) * outer;
-                int bgAlpha = Math.round(outer * 185.0F);
-                ctx.fill(px, py, px + 1, py + 1, (bgAlpha << 24) | 0x101216);
-
-                if (borderBand > 0.02F) {
-                    float pos = perimeterPos(px, py, w, h) / perimeter;
-                    float dist = Math.abs(pos - phase);
-                    dist = Math.min(dist, 1.0F - dist);
-                    float shine = clamp(1.0F - dist / 0.14F, 0.0F, 1.0F);
-                    shine = shine * shine * (3.0F - 2.0F * shine);
-                    int rgb = lerpRgb(accentRgb, 0xFFFFFF, 0.35F + 0.65F * shine);
-                    int alpha = Math.round(borderBand * (145.0F + 110.0F * shine));
-                    ctx.fill(px, py, px + 1, py + 1, (alpha << 24) | rgb);
-                }
+                float bBand = clamp(1.0F - Math.abs(d + 0.45F) / 0.55F, 0.0F, 1.0F);
+                float pos = (fy <= 1.2F ? fx : fx >= w - 1.2F ? w + fy : fy >= h - 1.2F ? w + h + (w - fx) : 2 * w + h + (h - fy)) / perim;
+                float dist = Math.min(Math.abs(pos - phase), 1.0F - Math.abs(pos - phase));
+                float shine = clamp(1.0F - dist / 0.14F, 0.0F, 1.0F);
+                shine = shine * shine * (3.0F - 2.0F * shine);
+                int r0 = (accentRgb >> 16) & 0xFF, g0 = (accentRgb >> 8) & 0xFF, b0 = accentRgb & 0xFF;
+                float t = 0.35F + 0.65F * shine;
+                int br = Math.round(r0 + (255 - r0) * t), bg = Math.round(g0 + (255 - g0) * t), bb = Math.round(b0 + (255 - b0) * t);
+                int fr = Math.round(0x10 + (br - 0x10) * bBand), fg = Math.round(0x12 + (bg - 0x12) * bBand), fb = Math.round(0x16 + (bb - 0x16) * bBand);
+                int fa = Math.round(outer * (185.0F + bBand * (70.0F * shine + 55.0F)));
+                img.setColorArgb(x, y, (Math.min(255, fa) << 24) | (fr << 16) | (fg << 8) | fb);
             }
         }
+        cardTexture.upload();
     }
 
-    private static void drawColorMenu(DrawContext ctx, MinecraftClient client) {
-        int mx = Math.round(menuX);
-        int my = Math.round(menuY);
-        int mh = COLOR_NAMES.length * MENU_ITEM_H + 4;
-        ctx.fill(mx, my, mx + MENU_WIDTH, my + mh, 0xE0121418);
-        for (int i = 0; i < COLOR_NAMES.length; i++) {
-            int iy = my + 2 + i * MENU_ITEM_H;
-            if (i == colorIndex) {
-                ctx.fill(mx + 2, iy, mx + MENU_WIDTH - 2, iy + MENU_ITEM_H, 0x33FFFFFF);
-            }
-            ctx.fill(mx + 5, iy + 3, mx + 11, iy + 9, 0xFF000000 | COLOR_RGB[i]);
-            ctx.drawText(client.textRenderer, COLOR_NAMES[i], mx + 15, iy + 2, 0xFFFFFFFF, true);
+    private static List<PlayerEntity> findNearbyPlayers(MinecraftClient client) {
+        List<PlayerEntity> list = new ArrayList<>();
+        double maxSq = MAX_DISTANCE * MAX_DISTANCE;
+        for (PlayerEntity p : client.world.getPlayers()) {
+            if (p != client.player && p.isAlive() && !p.isSpectator() && client.player.squaredDistanceTo(p) <= maxSq) list.add(p);
         }
+        list.sort(Comparator.comparingDouble(client.player::squaredDistanceTo));
+        return list.size() > MAX_PLAYERS ? list.subList(0, MAX_PLAYERS) : list;
     }
 
-    private static float roundedBoxSdf(float px, float py, float bx, float by, float r) {
-        float qx = Math.abs(px) - bx + r;
-        float qy = Math.abs(py) - by + r;
-        float ox = Math.max(qx, 0.0F);
-        float oy = Math.max(qy, 0.0F);
-        return (float) Math.sqrt(ox * ox + oy * oy) + Math.min(Math.max(qx, qy), 0.0F) - r;
-    }
-private static float perimeterPos(int x, int y, int w, int h) {
-        if (y <= 1) return x;
-        if (x >= w - 2) return w + y;
-        if (y >= h - 2) return w + h + (w - x);
-        return 2 * w + h + (h - y);
-    }
-
-    private static int lerpRgb(int a, int b, float t) {
-        int ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
-        int br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
-        return (Math.round(ar + (br - ar) * t) << 16)
-                | (Math.round(ag + (bg - ag) * t) << 8)
-                | Math.round(ab + (bb - ab) * t);
-    }
-
-    private static PlayerEntity findNearestPlayer(MinecraftClient client) {
-        PlayerEntity self = client.player;
-        PlayerEntity best = null;
-        double bestDistSq = MAX_DISTANCE * MAX_DISTANCE;
-        for (PlayerEntity other : client.world.getPlayers()) {
-            if (other == self || !other.isAlive() || other.isSpectator()) {
-                continue;
-            }
-            double distSq = self.squaredDistanceTo(other);
-            if (distSq <= bestDistSq) {
-                bestDistSq = distSq;
-                best = other;
-            }
-        }
-        return best;
-    }
-
-    private static String formatTargetLine(PlayerEntity self, PlayerEntity target) {
-        double dx = target.getX() - self.getX();
-        double dz = target.getZ() - self.getZ();
-        int dy = (int) Math.round(target.getY() - self.getY());
-        int meters = (int) Math.round(self.distanceTo(target));
-        double targetYaw = Math.toDegrees(Math.atan2(dz, dx)) - 90.0;
-        double relative = wrapDegrees(targetYaw - self.getYaw());
-        int sector = (int) Math.round(((relative % 360.0) + 360.0) % 360.0 / 45.0) % 8;
-        String heightText = dy >= 3 ? "выше +" + dy : (dy <= -3 ? "ниже " + dy : "на уровне");
-        return target.getName().getString() + "  " + ARROWS[sector] + " " + meters + "м (" + heightText + ")";
-    }
-
-    private static boolean isHovered(double mx, double my) {
-        return mx >= boxX && mx <= boxX + lastBaseWidth * scale && my >= boxY && my <= boxY + lastBaseHeight * scale;
-    }
-
-    private static boolean isInMenu(double mx, double my) {
-        int mh = COLOR_NAMES.length * MENU_ITEM_H + 4;
-        return mx >= menuX && mx <= menuX + MENU_WIDTH && my >= menuY && my <= menuY + mh;
-    }
-
-    private static int getMenuIndexAt(double mx, double my) {
-        if (!isInMenu(mx, my)) return -1;
-        int idx = (int) ((my - menuY - 2) / MENU_ITEM_H);
-        return (idx >= 0 && idx < COLOR_NAMES.length) ? idx : -1;
-    }
-
-    private static float clamp(float v, float min, float max) {
-        return Math.max(min, Math.min(max, v));
-    }
-
-    private static double wrapDegrees(double angle) {
-        double w = angle % 360.0;
-        if (w >= 180.0) w -= 360.0;
-        if (w < -180.0) w += 360.0;
-        return w;
-    }
+    private static boolean isHovered(double mx, double my) { return mx >= boxX && mx <= boxX + lastBaseWidth * scale && my >= boxY && my <= boxY + lastBaseHeight * scale; }
+    private static boolean isInMenu(double mx, double my) { return mx >= menuX && mx <= menuX + MENU_WIDTH && my >= menuY && my <= menuY + COLOR_NAMES.length * MENU_ITEM_H + 4; }
+    private static int getMenuIndexAt(double mx, double my) { int i = (int) ((my - menuY - 2) / MENU_ITEM_H); return isInMenu(mx, my) && i >= 0 && i < COLOR_NAMES.length ? i : -1; }
+    private static float clamp(float v, float min, float max) { return Math.max(min, Math.min(max, v)); }
+    private static double wrapDegrees(double a) { double w = a % 360.0; return w >= 180.0 ? w - 360.0 : (w < -180.0 ? w + 360.0 : w); }
 
     private static void loadConfig() {
         if (!Files.exists(CONFIG_PATH)) return;
@@ -331,8 +316,7 @@ private static float perimeterPos(int x, int y, int w, int h) {
             scale = clamp(Float.parseFloat(p.getProperty("scale", "1.00")), MIN_SCALE, MAX_SCALE);
             colorIndex = Math.max(0, Math.min(COLOR_RGB.length - 1, Integer.parseInt(p.getProperty("color", "1"))));
             nearEnabled = Boolean.parseBoolean(p.getProperty("enabled", "true"));
-        } catch (Exception ignored) {
-        }
+        } catch (Exception ignored) {}
     }
 
     private static void saveConfig() {
@@ -341,13 +325,10 @@ private static float perimeterPos(int x, int y, int w, int h) {
         p.setProperty("y", String.format(Locale.ROOT, "%.1f", boxY));
         p.setProperty("scale", String.format(Locale.ROOT, "%.2f", scale));
         p.setProperty("color", Integer.toString(colorIndex));
-p.setProperty("enabled", Boolean.toString(nearEnabled));
+        p.setProperty("enabled", Boolean.toString(nearEnabled));
         try {
             Files.createDirectories(CONFIG_PATH.getParent());
-            try (OutputStream out = Files.newOutputStream(CONFIG_PATH)) {
-                p.store(out, "Near HUD settings");
-            }
-        } catch (Exception ignored) {
-        }
+            try (OutputStream out = Files.newOutputStream(CONFIG_PATH)) { p.store(out, "Near HUD settings"); }
+        } catch (Exception ignored) {}
     }
 }
