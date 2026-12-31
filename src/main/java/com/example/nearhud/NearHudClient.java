@@ -36,7 +36,7 @@ import java.util.UUID;
 public class NearHudClient implements ClientModInitializer {
     private static final int MIN_DISTANCE = 1, MAX_DISTANCE_LIMIT = 100;
     private static final int MIN_PLAYERS = 1, MAX_PLAYERS_LIMIT = 50;
-    private static final int PAD_X = 8, PAD_Y = 5, ROW_H = 11, SS = 4;
+    private static final int PAD_X = 8, PAD_Y = 5, HEADER_H = 12, ROW_H = 11, SS = 4;
     private static final float CORNER_RADIUS = 5.5F;
     private static final float MIN_SCALE = 0.10F, MAX_SCALE = 2.00F, SCALE_STEP = 0.01F;
 
@@ -60,7 +60,7 @@ public class NearHudClient implements ClientModInitializer {
     private static boolean nearEnabled = true;
     private static float boxX = 6.0F, boxY = 52.0F, scale = 1.00F;
     private static int colorIndex = 1, maxPlayers = 50, maxDistance = 100;
-    private static int lastBaseWidth = 150, lastBaseHeight = 22;
+    private static int lastBaseWidth = 150, lastBaseHeight = 34;
     private static boolean dragging = false;
     private static double dragOffsetX = 0.0, dragOffsetY = 0.0;
     private static boolean colorMenuOpen = false;
@@ -199,12 +199,13 @@ public class NearHudClient implements ClientModInitializer {
     }
 
     private static void renderEntries(DrawContext ctx, MinecraftClient client, List<Entry> entries, boolean inChat) {
-        int maxW = 0;
+        String title = "Near";
+        int maxW = client.textRenderer.getWidth(title);
         for (Entry e : entries) {
             maxW = Math.max(maxW, client.textRenderer.getWidth(e.name()) + 16 + client.textRenderer.getWidth(e.right()));
         }
         lastBaseWidth = maxW + PAD_X * 2;
-        lastBaseHeight = entries.size() * ROW_H + PAD_Y * 2 - 2;
+        lastBaseHeight = HEADER_H + entries.size() * ROW_H + PAD_Y * 2 - 2;
         int accent = COLOR_RGB[colorIndex], argb = 0xFF000000 | accent;
         ensureTextures(client, lastBaseWidth, lastBaseHeight, accent);
 
@@ -213,9 +214,12 @@ public class NearHudClient implements ClientModInitializer {
         m.translate(boxX, boxY);
         m.scale(scale, scale);
         ctx.drawTexture(RenderPipelines.GUI_TEXTURED, CARD_TEX_ID, 0, 0, 0.0F, 0.0F, lastBaseWidth, lastBaseHeight, lastBaseWidth, lastBaseHeight);
+        int titleX = (lastBaseWidth - client.textRenderer.getWidth(title)) / 2;
+        ctx.drawText(client.textRenderer, title, titleX, 4, 0xFFFFFFFF, true);
+        ctx.fill(PAD_X - 2, HEADER_H + 2, lastBaseWidth - PAD_X + 2, HEADER_H + 3, 0x55000000 | accent);
         for (int i = 0; i < entries.size(); i++) {
             Entry e = entries.get(i);
-            int ry = PAD_Y + i * ROW_H, ax = PAD_X + client.textRenderer.getWidth(e.name()) + 8;
+            int ry = HEADER_H + PAD_Y + i * ROW_H, ax = PAD_X + client.textRenderer.getWidth(e.name()) + 8;
             ctx.drawText(client.textRenderer, e.name(), PAD_X, ry + 1, argb, true);
             m.pushMatrix();
             m.translate(ax, ry + 5.0F);
