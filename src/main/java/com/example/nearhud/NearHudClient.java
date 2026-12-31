@@ -18,7 +18,9 @@ import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.glfw.GLFW;
+import org.lwjgl.opengl.GL11;
 
 import java.awt.Color;
 import java.awt.Font;
@@ -28,6 +30,7 @@ import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -83,6 +86,9 @@ public class NearHudClient implements ClientModInitializer {
 
     private static NativeImageBackedTexture cardTexture, arrowTexture;
     private static int texW = -1, texH = -1;
+    private static int[] blurSnap = new int[0];
+    private static int snapW = 0, snapH = 0;
+    private static long lastBlurMs = 0L;
     private static final Map<UUID, Float> smoothAngles = new HashMap<>();
     private static final Map<UUID, Float> smoothRowY = new HashMap<>();
     private static long lastFrameNanos = System.nanoTime();
@@ -293,7 +299,7 @@ public class NearHudClient implements ClientModInitializer {
     }
     private static void drawMenu(DrawContext ctx, MinecraftClient client, int accentArgb) {
         int mx = Math.round(menuX), my = Math.round(menuY);
-        ctx.fill(mx, my, mx + MENU_WIDTH, my + MENU_HEIGHT, 0xB8121418);
+        ctx.fill(mx, my, mx + MENU_WIDTH, my + MENU_HEIGHT, 0xC8101216);
         for (int i = 0; i < COLOR_NAMES.length; i++) {
             int iy = my + 2 + i * MENU_ITEM_H;
             if (i == colorIndex) ctx.fill(mx + 2, iy, mx + MENU_WIDTH - 2, iy + MENU_ITEM_H, 0x33FFFFFF);
@@ -314,6 +320,46 @@ public class NearHudClient implements ClientModInitializer {
         ctx.fill(knobX, barY - 1, knobX + 3, barY + 5, 0xFFFFFFFF);
     }
 
+    private static void captureBlurredRegion(MinecraftClient client, int w, int h) {
+        long now = System.currentTimeMillis();
+        if (now - lastBlurMs < 50L && blurSnap.length == w * h && snapW == w && snapH == h) return;
+        lastBlurMs = now;
+        var win = client.getWindow();
+        int fbW = win.getFramebufferWidth(), fbH = win.getFramebufferHeight();
+        double sx = fbW / (double) Math.max(1, win.getScaledWidth());
+        double sy = fbH / (double) Math.max(1, win.getScaledHeight());
+        int rw = Math.max(1, Math.min(fbW, (int) Math.round(w * scale * sx)));
+        int rh = Math.max(1, Math.min(fbH, (int) Math.round(h * scale * sy)));
+        int rx = Math.max(0, Math.min(fbW - rw, (int) Math.round(boxX * sx)));
+        int ryGl = Math.max(0, fbH - Math.max(0, Math.min(fbH - rh, (int) Math.round(boxY * sy))) - rh);
+        ByteBuffer buf = BufferUtils.createByteBuffer(rw * rh * 4);
+        GL11.glReadPixels(rx, ryGl, rw, rh, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
+        int[] down = new int[w * h];
+        for (int y = 0; y < h; y++) {
+            int srcY = Math.min(rh - 1, (rh - 1) - (y * rh) / h);
+            for (int x = 0; x < w; x++) {
+                int idx = (srcY * rw + Math.min(rw - 1, (x * rw) / w)) * 4;
+                down[y * w + x] = ((buf.get(idx) & 0xFF) << 16) | ((buf.get(idx + 1) & 0xFF) << 8) | (buf.get(idx + 2) & 0xFF);
+            }
+        }
+        int[] tmp = new int[w * h];
+        int rad = 3;
+        for (int pass = 0; pass < 2; pass++) {
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                int sr = 0, sg = 0, sb = 0, cnt = 0;
+                for (int k = -rad; k <= rad; k++) { int c = down[y * w + Math.max(0, Math.min(w - 1, x + k))]; sr += (c >> 16) & 0xFF; sg += (c >> 8) & 0xFF; sb += c & 0xFF; cnt++; }
+                tmp[y * w + x] = ((sr / cnt) << 16) | ((sg / cnt) << 8) | (sb / cnt);
+            }
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                int sr = 0, sg = 0, sb = 0, cnt = 0;
+                for (int k = -rad; k <= rad; k++) { int c = tmp[Math.max(0, Math.min(h - 1, y + k)) * w + x]; sr += (c >> 16) & 0xFF; sg += (c >> 8) & 0xFF; sb += c & 0xFF; cnt++; }
+                down[y * w + x] = ((sr / cnt) << 16) | ((sg / cnt) << 8) | (sb / cnt);
+            }
+        }
+        blurSnap = down;
+        snapW = w;
+        snapH = h;
+    }
     private static void ensureTextures(MinecraftClient client, int w, int h, int accentRgb) {
         if (arrowTexture == null) {
             int s = 32;
@@ -334,11 +380,13 @@ public class NearHudClient implements ClientModInitializer {
             texW = iw;
             texH = ih;
         }
+        captureBlurredRegion(client, w, h);
         NativeImage img = cardTexture.getImage();
         float phase = (System.currentTimeMillis() % 2400L) / 2400.0F, bx = w * 0.5F - 0.5F, by = h * 0.5F - 0.5F, perim = Math.max(1.0F, 2.0F * (w + h));
         int r0 = (accentRgb >> 16) & 0xFF, g0 = (accentRgb >> 8) & 0xFF, b0 = accentRgb & 0xFF;
         for (int y = 0; y < ih; y++) {
             float fy = (y + 0.5F) / SS - BLUR_PAD;
+            int byIdx = Math.max(0, Math.min(h - 1, (int) fy));
             for (int x = 0; x < iw; x++) {
                 float fx = (x + 0.5F) / SS - BLUR_PAD;
                 float qx = Math.abs(fx - w * 0.5F) - bx + CORNER_RADIUS, qy = Math.abs(fy - h * 0.5F) - by + CORNER_RADIUS;
@@ -346,21 +394,22 @@ public class NearHudClient implements ClientModInitializer {
                 float outer = clamp(0.5F - d * SS * 0.5F, 0.0F, 1.0F);
                 if (outer <= 0.005F) {
                     float halo = clamp(1.0F - d / (float) BLUR_PAD, 0.0F, 1.0F);
-                    halo = halo * halo * 0.34F;
-                    int ha = Math.round(halo * 165.0F);
-                    img.setColorArgb(x, y, ha > 0 ? ((ha << 24) | (r0 / 3 << 16) | (g0 / 3 << 8) | (b0 / 3)) : 0);
+                    int ha = Math.round(halo * halo * 0.36F * 165.0F);
+                    img.setColorArgb(x, y, ha > 0 ? ((ha << 24) | (r0 / 4 << 16) | (g0 / 4 << 8) | (b0 / 4)) : 0);
                     continue;
                 }
-                float frost = clamp(1.0F + d / 7.5F, 0.0F, 1.0F);
-                float bBand = clamp(1.0F - Math.abs(d + 0.45F) / 0.55F, 0.0F, 1.0F);
+                int bgSample = (snapW == w && snapH == h) ? blurSnap[byIdx * w + Math.max(0, Math.min(w - 1, (int) fx))] : 0x090B0F;
+                float frost = clamp(1.0F + d / 7.5F, 0.0F, 1.0F), bBand = clamp(1.0F - Math.abs(d + 0.45F) / 0.55F, 0.0F, 1.0F);
                 float pos = (fy <= 1.2F ? fx : fx >= w - 1.2F ? w + fy : fy >= h - 1.2F ? w + h + (w - fx) : 2 * w + h + (h - fy)) / perim;
                 float dist = Math.min(Math.abs(pos - phase), 1.0F - Math.abs(pos - phase)), shine = clamp(1.0F - dist / 0.14F, 0.0F, 1.0F);
                 shine = shine * shine * (3.0F - 2.0F * shine);
                 float t = 0.40F + 0.60F * shine;
                 int br = Math.round(r0 + (255 - r0) * t), bg = Math.round(g0 + (255 - g0) * t), bb = Math.round(b0 + (255 - b0) * t);
-                int glassR = Math.round(24 + frost * 26), glassG = Math.round(28 + frost * 28), glassB = Math.round(36 + frost * 32);
+                int glassR = Math.round(((bgSample >> 16) & 0xFF) * 0.36F + 6 + frost * 6);
+                int glassG = Math.round(((bgSample >> 8) & 0xFF) * 0.36F + 7 + frost * 7);
+                int glassB = Math.round((bgSample & 0xFF) * 0.36F + 11 + frost * 9);
                 int fr = Math.round(glassR + (br - glassR) * bBand), fg = Math.round(glassG + (bg - glassG) * bBand), fb = Math.round(glassB + (bb - glassB) * bBand);
-                int fa = Math.min(255, Math.round(outer * (98.0F + frost * 28.0F + bBand * (95.0F * shine + 65.0F))));
+                int fa = Math.min(255, Math.round(outer * (196.0F + frost * 24.0F + bBand * (55.0F * shine + 35.0F))));
                 img.setColorArgb(x, y, (fa << 24) | (fr << 16) | (fg << 8) | fb);
             }
         }
