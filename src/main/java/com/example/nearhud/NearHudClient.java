@@ -34,21 +34,27 @@ import java.util.Properties;
 import java.util.UUID;
 
 public class NearHudClient implements ClientModInitializer {
-    private static final double MAX_DISTANCE = 15.0;
-    private static final int MAX_PLAYERS = 15;
+    private static final double MAX_DISTANCE = 75.0;
+    private static final int MAX_PLAYERS = 25;
     private static final int PAD_X = 8;
     private static final int PAD_Y = 5;
-    private static final int ROW_H = 12;
+    private static final int ROW_H = 11;
     private static final float CORNER_RADIUS = 5.5F;
     private static final int SS = 4;
     private static final float MIN_SCALE = 0.10F;
     private static final float MAX_SCALE = 2.00F;
     private static final float SCALE_STEP = 0.01F;
 
-    private static final String[] COLOR_NAMES = {"Белый", "Мята", "Небо", "Золото", "Розовый", "Фиолетовый"};
-    private static final int[] COLOR_RGB = {0xFFFFFF, 0x69F0AE, 0x40C4FF, 0xFFD54F, 0xFF80AB, 0xB388FF};
-    private static final int MENU_ITEM_H = 12;
-    private static final int MENU_WIDTH = 78;
+    private static final String[] COLOR_NAMES = {
+            "Белый", "Мята", "Небо", "Золото", "Розовый", "Фиолетовый",
+            "Лайм", "Оранжевый", "Алый", "Бирюза", "Индиго", "Лёд"
+    };
+    private static final int[] COLOR_RGB = {
+            0xFFFFFF, 0x69F0AE, 0x40C4FF, 0xFFD54F, 0xFF80AB, 0xB388FF,
+            0xB2FF59, 0xFFAB40, 0xFF5252, 0x18FFFF, 0x7C4DFF, 0xB3E5FC
+    };
+    private static final int MENU_ITEM_H = 11;
+    private static final int MENU_WIDTH = 82;
 
     private static final Path CONFIG_PATH = FabricLoader.getInstance()
             .getConfigDir()
