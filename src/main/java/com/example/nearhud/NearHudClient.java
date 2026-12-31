@@ -341,3 +341,13 @@ private static float perimeterPos(int x, int y, int w, int h) {
         p.setProperty("y", String.format(Locale.ROOT, "%.1f", boxY));
         p.setProperty("scale", String.format(Locale.ROOT, "%.2f", scale));
         p.setProperty("color", Integer.toString(colorIndex));
+p.setProperty("enabled", Boolean.toString(nearEnabled));
+        try {
+            Files.createDirectories(CONFIG_PATH.getParent());
+            try (OutputStream out = Files.newOutputStream(CONFIG_PATH)) {
+                p.store(out, "Near HUD settings");
+            }
+        } catch (Exception ignored) {
+        }
+    }
+}
