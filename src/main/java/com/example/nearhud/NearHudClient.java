@@ -251,3 +251,93 @@ private static void registerHud() {
         float oy = Math.max(qy, 0.0F);
         return (float) Math.sqrt(ox * ox + oy * oy) + Math.min(Math.max(qx, qy), 0.0F) - r;
     }
+private static float perimeterPos(int x, int y, int w, int h) {
+        if (y <= 1) return x;
+        if (x >= w - 2) return w + y;
+        if (y >= h - 2) return w + h + (w - x);
+        return 2 * w + h + (h - y);
+    }
+
+    private static int lerpRgb(int a, int b, float t) {
+        int ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
+        int br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
+        return (Math.round(ar + (br - ar) * t) << 16)
+                | (Math.round(ag + (bg - ag) * t) << 8)
+                | Math.round(ab + (bb - ab) * t);
+    }
+
+    private static PlayerEntity findNearestPlayer(MinecraftClient client) {
+        PlayerEntity self = client.player;
+        PlayerEntity best = null;
+        double bestDistSq = MAX_DISTANCE * MAX_DISTANCE;
+        for (PlayerEntity other : client.world.getPlayers()) {
+            if (other == self || !other.isAlive() || other.isSpectator()) {
+                continue;
+            }
+            double distSq = self.squaredDistanceTo(other);
+            if (distSq <= bestDistSq) {
+                bestDistSq = distSq;
+                best = other;
+            }
+        }
+        return best;
+    }
+
+    private static String formatTargetLine(PlayerEntity self, PlayerEntity target) {
+        double dx = target.getX() - self.getX();
+        double dz = target.getZ() - self.getZ();
+        int dy = (int) Math.round(target.getY() - self.getY());
+        int meters = (int) Math.round(self.distanceTo(target));
+        double targetYaw = Math.toDegrees(Math.atan2(dz, dx)) - 90.0;
+        double relative = wrapDegrees(targetYaw - self.getYaw());
+        int sector = (int) Math.round(((relative % 360.0) + 360.0) % 360.0 / 45.0) % 8;
+        String heightText = dy >= 3 ? "выше +" + dy : (dy <= -3 ? "ниже " + dy : "на уровне");
+        return target.getName().getString() + "  " + ARROWS[sector] + " " + meters + "м (" + heightText + ")";
+    }
+
+    private static boolean isHovered(double mx, double my) {
+        return mx >= boxX && mx <= boxX + lastBaseWidth * scale && my >= boxY && my <= boxY + lastBaseHeight * scale;
+    }
+
+    private static boolean isInMenu(double mx, double my) {
+        int mh = COLOR_NAMES.length * MENU_ITEM_H + 4;
+        return mx >= menuX && mx <= menuX + MENU_WIDTH && my >= menuY && my <= menuY + mh;
+    }
+
+    private static int getMenuIndexAt(double mx, double my) {
+        if (!isInMenu(mx, my)) return -1;
+        int idx = (int) ((my - menuY - 2) / MENU_ITEM_H);
+        return (idx >= 0 && idx < COLOR_NAMES.length) ? idx : -1;
+    }
+
+    private static float clamp(float v, float min, float max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    private static double wrapDegrees(double angle) {
+        double w = angle % 360.0;
+        if (w >= 180.0) w -= 360.0;
+        if (w < -180.0) w += 360.0;
+        return w;
+    }
+
+    private static void loadConfig() {
+        if (!Files.exists(CONFIG_PATH)) return;
+        Properties p = new Properties();
+        try (InputStream in = Files.newInputStream(CONFIG_PATH)) {
+            p.load(in);
+            boxX = Float.parseFloat(p.getProperty("x", "6.0"));
+            boxY = Float.parseFloat(p.getProperty("y", "52.0"));
+            scale = clamp(Float.parseFloat(p.getProperty("scale", "1.00")), MIN_SCALE, MAX_SCALE);
+            colorIndex = Math.max(0, Math.min(COLOR_RGB.length - 1, Integer.parseInt(p.getProperty("color", "1"))));
+            nearEnabled = Boolean.parseBoolean(p.getProperty("enabled", "true"));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void saveConfig() {
+        Properties p = new Properties();
+        p.setProperty("x", String.format(Locale.ROOT, "%.1f", boxX));
+        p.setProperty("y", String.format(Locale.ROOT, "%.1f", boxY));
+        p.setProperty("scale", String.format(Locale.ROOT, "%.2f", scale));
+        p.setProperty("color", Integer.toString(colorIndex));
