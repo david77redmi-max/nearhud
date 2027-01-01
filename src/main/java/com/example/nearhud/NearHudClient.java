@@ -43,8 +43,8 @@ import java.util.Set;
 import java.util.UUID;
 
 public class NearHudClient implements ClientModInitializer {
-    private static final int MIN_DISTANCE = 1, MAX_DISTANCE_LIMIT = 100;
-    private static final int MIN_PLAYERS = 1, MAX_PLAYERS_LIMIT = 50;
+    private static final int MIN_DISTANCE = 1, MAX_DISTANCE_LIMIT = 200;
+    private static final int MIN_PLAYERS = 1, MAX_PLAYERS_LIMIT = 100;
     private static final int PAD_X = 10, PAD_Y = 7, HEADER_H = 13, ROW_H = 11, SS = 8, GLOW_PAD = 5;
     private static final float CORNER_RADIUS = 8.5F, PANEL_RADIUS = 7.0F;
     private static final float MIN_SCALE = 0.10F, MAX_SCALE = 2.00F, SCALE_STEP = 0.01F;
@@ -54,14 +54,24 @@ public class NearHudClient implements ClientModInitializer {
             "Бирюза", "Индиго", "Лёд", "Снег", "Жемчуг", "Серебро", "Сталь", "Графит", "Изумруд", "Нефрит",
             "Хвоя", "Олива", "Шалфей", "Фисташка", "Аква", "Лазурь", "Кобальт", "Сапфир", "Деним", "Ультрамарин",
             "Янтарь", "Мёд", "Песок", "Лимон", "Канарейка", "Персик", "Коралл", "Лосось", "Мандарин", "Рубин",
-            "Вишня", "Малина", "Фуксия", "Пион", "Сакура", "Лаванда", "Сирень", "Аметист", "Слива", "Орхидея"
+            "Вишня", "Малина", "Фуксия", "Пион", "Сакура", "Лаванда", "Сирень", "Аметист", "Слива", "Орхидея",
+            "Неон-циан", "Неон-лайм", "Неон-роза", "Неон-фиолет", "Неон-алый", "Электрик", "Кислота", "Плазма", "Лазер", "Топаз",
+            "Опал", "Берилл", "Хризолит", "Малахит", "Турмалин", "Гранат", "Шпинель", "Танзанит", "Морганит", "Кунцит",
+            "Цитрин", "Авантюрин", "Звезда", "Комета", "Аврора", "Закат", "Рассвет", "Сумерки", "Полночь", "Гроза",
+            "Иней", "Мороз", "Кристалл", "Бриз", "Лагуна", "Океан", "Прибой", "Мох", "Бамбук", "Киви",
+            "Матча", "Ваниль", "Крем", "Шампань", "Карамель", "Абрикос", "Манго", "Арбуз", "Клубника", "Ежевика"
     };
     private static final int[] COLOR_RGB = {
             0xFF55AA, 0xFFFFFF, 0x69F0AE, 0x40C4FF, 0xFFD54F, 0xFF80AB, 0xB388FF, 0xB2FF59, 0xFFAB40, 0xFF5252,
             0x18FFFF, 0x7C4DFF, 0xB3E5FC, 0xF5F7FA, 0xEAECEF, 0xCFD8DC, 0x90A4AE, 0x78909C, 0x00E676, 0x26A69A,
             0x66BB6A, 0x9CCC65, 0xA5D6A7, 0xCCFF90, 0x00E5FF, 0x29B6F6, 0x2979FF, 0x448AFF, 0x5C6BC0, 0x536DFE,
             0xFFC400, 0xFFD740, 0xFFE082, 0xFFEE58, 0xFFFF00, 0xFFCC80, 0xFF8A65, 0xFF9E80, 0xFF9100, 0xFF1744,
-            0xE91E63, 0xF50057, 0xFF4081, 0xF48FB1, 0xFCE4EC, 0xD1C4E9, 0xCE93D8, 0xEA80FC, 0xAA00FF, 0xE040FB
+            0xE91E63, 0xF50057, 0xFF4081, 0xF48FB1, 0xFCE4EC, 0xD1C4E9, 0xCE93D8, 0xEA80FC, 0xAA00FF, 0xE040FB,
+            0x00F5FF, 0x76FF03, 0xFF2E93, 0x9D4EDD, 0xFF2A54, 0x3A86FF, 0xCCFF00, 0xC77DFF, 0xFF006E, 0x48CAE4,
+            0xA8DADC, 0x52B788, 0x95D5B2, 0x2EC4B6, 0xFF6B9D, 0xE63946, 0xFF4D6D, 0x7B2CBF, 0xF7A1C4, 0xE0AAFF,
+            0xFFD166, 0x74C69D, 0xFFF3B0, 0x90E0EF, 0x56CFE1, 0xFF7B54, 0xFFB26B, 0x9B72CF, 0x6C80FF, 0x7F95D1,
+            0xCAF0F8, 0xADE8F4, 0xE0FBFC, 0x72EFDD, 0x48BFE3, 0x4EA8DE, 0x64DFDF, 0x8AC926, 0xA7C957, 0xB5E48C,
+            0xD9ED92, 0xFFF8DC, 0xFFE5D9, 0xF7E7CE, 0xF4A261, 0xFFBE76, 0xFFA62B, 0xFF5E78, 0xFF477E, 0xB565D9
     };
     private static final int PANEL_HEADER_H = 14, VISIBLE_COLORS = 12, MENU_ITEM_H = 11, MENU_WIDTH = 98;
     private static final int MENU_HEIGHT = PANEL_HEADER_H + VISIBLE_COLORS * MENU_ITEM_H + 8;
@@ -81,7 +91,7 @@ public class NearHudClient implements ClientModInitializer {
     private static KeyBinding toggleNearKey;
     private static boolean nearEnabled = true;
     private static float boxX = 6.0F, boxY = 52.0F, scale = 1.00F;
-    private static int colorIndex = 2, colorScroll = 0, maxPlayers = 50, maxDistance = 100;
+    private static int colorIndex = 2, colorScroll = 0, maxPlayers = 100, maxDistance = 200;
     private static int lastBaseWidth = 150, lastBaseHeight = 34;
     private static float smoothCardH = -1.0F;
     private static boolean dragging = false, colorMenuOpen = false;
@@ -297,7 +307,7 @@ public class NearHudClient implements ClientModInitializer {
         String key = (title ? "T:" : "B:") + text;
         CachedText hit = TEXT_CACHE.get(key);
         if (hit != null) return hit;
-        if (TEXT_CACHE.size() > 240) TEXT_CACHE.clear();
+        if (TEXT_CACHE.size() > 280) TEXT_CACHE.clear();
         Font font = title ? TITLE_FONT : UI_FONT;
         BufferedImage probe = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g0 = probe.createGraphics();
@@ -496,8 +506,8 @@ public class NearHudClient implements ClientModInitializer {
             boxY = Float.parseFloat(p.getProperty("y", "52.0"));
             scale = clamp(Float.parseFloat(p.getProperty("scale", "1.00")), MIN_SCALE, MAX_SCALE);
             colorIndex = Math.max(0, Math.min(COLOR_RGB.length - 1, Integer.parseInt(p.getProperty("color", "2"))));
-            maxPlayers = Math.max(MIN_PLAYERS, Math.min(MAX_PLAYERS_LIMIT, Integer.parseInt(p.getProperty("maxPlayers", "50"))));
-            maxDistance = Math.max(MIN_DISTANCE, Math.min(MAX_DISTANCE_LIMIT, Integer.parseInt(p.getProperty("maxDistance", "100"))));
+            maxPlayers = Math.max(MIN_PLAYERS, Math.min(MAX_PLAYERS_LIMIT, Integer.parseInt(p.getProperty("maxPlayers", "100"))));
+            maxDistance = Math.max(MIN_DISTANCE, Math.min(MAX_DISTANCE_LIMIT, Integer.parseInt(p.getProperty("maxDistance", "200"))));
             nearEnabled = Boolean.parseBoolean(p.getProperty("enabled", "true"));
         } catch (Exception ignored) {}
     }
