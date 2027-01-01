@@ -5,6 +5,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
@@ -19,6 +20,7 @@ import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.math.Vec3d;
 import org.lwjgl.glfw.GLFW;
 
 import java.awt.Color;
@@ -35,6 +37,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -45,6 +48,7 @@ import java.util.UUID;
 public class NearHudClient implements ClientModInitializer {
     private static final int MIN_DISTANCE = 1, MAX_DISTANCE_LIMIT = 200;
     private static final int MIN_PLAYERS = 1, MAX_PLAYERS_LIMIT = 100;
+    private static final int FRIEND_RGB = 0x00E676;
     private static final int PAD_X = 10, PAD_Y = 7, HEADER_H = 13, ROW_H = 11, SS = 8, GLOW_PAD = 5;
     private static final float CORNER_RADIUS = 8.5F, PANEL_RADIUS = 7.0F;
     private static final float MIN_SCALE = 0.10F, MAX_SCALE = 2.00F, SCALE_STEP = 0.01F;
@@ -75,7 +79,9 @@ public class NearHudClient implements ClientModInitializer {
     };
     private static final int PANEL_HEADER_H = 14, VISIBLE_COLORS = 12, MENU_ITEM_H = 11, MENU_WIDTH = 98;
     private static final int MENU_HEIGHT = PANEL_HEADER_H + VISIBLE_COLORS * MENU_ITEM_H + 8;
-    private static final int SIDE_WIDTH = 96, SLIDER_BLOCK_H = 20, SIDE_HEIGHT = PANEL_HEADER_H + SLIDER_BLOCK_H * 2 + 12;
+    private static final int SIDE_WIDTH = 118, SLIDER_BLOCK_H = 20, FRIEND_ROW_H = 12;
+    private static final int FRIENDS_TOP_OFFSET = PANEL_HEADER_H + 5 + SLIDER_BLOCK_H * 2 + 4;
+    private static final int SIDE_HEIGHT = FRIENDS_TOP_OFFSET + PANEL_HEADER_H + FRIEND_ROW_H * 3 + 8;
     private static final Path CONFIG_PATH = FabricLoader.getInstance().getConfigDir().resolve("nearhud.properties");
     private static final KeyBinding.Category NEAR_CATEGORY = new KeyBinding.Category(Identifier.of("nearhud", "main"));
     private static final Identifier CARD_TEX_ID = Identifier.of("nearhud", "card_bg");
@@ -89,7 +95,9 @@ public class NearHudClient implements ClientModInitializer {
     private static int textSeq = 0;
 
     private static KeyBinding toggleNearKey;
-    private static boolean nearEnabled = true;
+    private static boolean nearEnabled = true, friendsOnly = false, bindingFriendKey = false, friendKeyWasDown = false;
+    private static int friendKeyCode = GLFW.GLFW_KEY_UNKNOWN;
+    private static final Set<String> FRIENDS = new LinkedHashSet<>();
     private static float boxX = 6.0F, boxY = 52.0F, scale = 1.00F;
     private static int colorIndex = 2, colorScroll = 0, maxPlayers = 100, maxDistance = 200;
     private static int lastBaseWidth = 150, lastBaseHeight = 34;
@@ -106,7 +114,7 @@ public class NearHudClient implements ClientModInitializer {
     private static long lastFrameNanos = System.nanoTime();
 
     private record CachedText(Identifier id, int w, int h) {}
-    private record Entry(String name, String right, float angleDeg, float rowY) {}
+    private record Entry(String name, String right, float angleDeg, float rowY, boolean friend) {}
 
     @Override
     public void onInitializeClient() {
@@ -120,44 +128,66 @@ public class NearHudClient implements ClientModInitializer {
                 nearEnabled = !nearEnabled;
                 dragging = false;
                 colorMenuOpen = false;
+                bindingFriendKey = false;
                 activeSlider = 0;
                 saveConfig();
                 if (client.player != null) {
                     client.player.sendMessage(Text.literal(nearEnabled ? "Near: ВКЛ" : "Near: ВЫКЛ"), true);
                 }
             }
+            if (friendKeyCode != GLFW.GLFW_KEY_UNKNOWN && client.currentScreen == null && client.getWindow() != null) {
+                boolean down = InputUtil.isKeyPressed(client.getWindow(), friendKeyCode);
+                if (down && !friendKeyWasDown) toggleLookedFriend(client);
+                friendKeyWasDown = down;
+            } else {
+                friendKeyWasDown = false;
+            }
         });
-
         ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
             if (screen instanceof TitleScreen) {
                 ScreenEvents.afterRender(screen).register((s, ctx, mx, my, delta) -> {
                     CachedText badge = getSmoothText(client, "Near HUD • by David", true);
-                    int bx = (scaledWidth - badge.w()) / 2;
-                    int by = 8;
-                    drawSmoothText(ctx, badge, bx, by, 0xFF000000 | getAccentRgb(0.0F));
+                    drawSmoothText(ctx, badge, (scaledWidth - badge.w()) / 2, 8, 0xFF000000 | getAccentRgb(0.0F));
                 });
                 return;
             }
             if (!(screen instanceof ChatScreen)) {
                 dragging = false;
                 colorMenuOpen = false;
+                bindingFriendKey = false;
                 activeSlider = 0;
                 return;
             }
+            ScreenKeyEvents.allowKeyPress(screen).register((s, keyInput) -> {
+                if (bindingFriendKey) {
+                    int key = keyInput.key();
+                    friendKeyCode = (key == GLFW.GLFW_KEY_ESCAPE) ? GLFW.GLFW_KEY_UNKNOWN : key;
+                    bindingFriendKey = false;
+                    saveConfig();
+                    return false;
+                }
+                return true;
+            });
             ScreenMouseEvents.allowMouseClick(screen).register((s, click) -> {
                 if (!nearEnabled) return true;
                 if (colorMenuOpen) {
+                    int friendRow = getFriendRowAt(click.x(), click.y());
+                    if (friendRow == 0 && click.button() == 0) { bindingFriendKey = !bindingFriendKey; return false; }
+                    if (friendRow == 1 && click.button() == 1) { FRIENDS.clear(); saveConfig(); return false; }
+                    if (friendRow == 2 && click.button() == 0) { friendsOnly = !friendsOnly; saveConfig(); return false; }
                     if (click.button() == 0) {
+                        bindingFriendKey = false;
                         int slider = getSliderAt(click.x(), click.y());
                         if (slider != 0) { activeSlider = slider; updateSlider(slider, click.x()); return false; }
                         int picked = getMenuIndexAt(click.x(), click.y());
                         if (picked >= 0) { colorIndex = picked; saveConfig(); return false; }
                     }
-                    if (!isInAnyMenu(click.x(), click.y())) colorMenuOpen = false;
+                    if (!isInAnyMenu(click.x(), click.y())) { colorMenuOpen = false; bindingFriendKey = false; }
                 }
                 if (isHovered(click.x(), click.y())) {
                     if (click.button() == 1) {
                         colorMenuOpen = !colorMenuOpen;
+                        bindingFriendKey = false;
                         menuX = clamp((float) click.x(), 2.0F, Math.max(2.0F, scaledWidth - MENU_WIDTH - 2.0F));
                         menuY = clamp((float) click.y(), 2.0F, Math.max(2.0F, scaledHeight - MENU_HEIGHT - 2.0F));
                         float rightX = menuX + MENU_WIDTH + 5.0F;
@@ -212,6 +242,38 @@ public class NearHudClient implements ClientModInitializer {
         });
         registerHud();
     }
+    private static String cleanName(String raw) {
+        return raw == null ? "" : raw.replaceAll("§[0-9a-fk-orA-FK-OR]", "");
+    }
+
+    private static boolean isFriend(String name) {
+        return FRIENDS.contains(cleanName(name).toLowerCase(Locale.ROOT));
+    }
+
+    private static void toggleLookedFriend(MinecraftClient client) {
+        if (client.player == null || client.world == null) return;
+        PlayerEntity target = (client.targetedEntity instanceof PlayerEntity tp && tp != client.player) ? tp : null;
+        if (target == null) {
+            Vec3d eye = client.player.getEyePos(), look = client.player.getRotationVec(1.0F).normalize();
+            double bestDot = 0.92;
+            for (PlayerEntity p : client.world.getPlayers()) {
+                if (p == client.player || !p.isAlive() || p.isSpectator() || client.player.distanceTo(p) > MAX_DISTANCE_LIMIT) continue;
+                Vec3d dir = p.getEyePos().subtract(eye).normalize();
+                double dot = look.dotProduct(dir);
+                if (dot > bestDot) { bestDot = dot; target = p; }
+            }
+        }
+        if (target == null) {
+            client.player.sendMessage(Text.literal("Наведись на игрока"), true);
+            return;
+        }
+        String name = cleanName(target.getName().getString());
+        String key = name.toLowerCase(Locale.ROOT);
+        boolean added = FRIENDS.add(key);
+        if (!added) FRIENDS.remove(key);
+        saveConfig();
+        client.player.sendMessage(Text.literal(added ? "Друг + " + name : "Друг - " + name), true);
+    }
 
     private static int getRainbowRgb(float yNorm) {
         float flow = (System.currentTimeMillis() % 4200L) / 4200.0F;
@@ -249,16 +311,19 @@ public class NearHudClient implements ClientModInitializer {
                 float prevY = smoothRowY.getOrDefault(id, targetY);
                 float nextY = prevY + (targetY - prevY) * lerpFactor;
                 smoothRowY.put(id, nextY);
+                String name = cleanName(p.getName().getString());
+                boolean friend = isFriend(name);
                 int dy = (int) Math.round(p.getY() - client.player.getY());
-                String h = dy >= 3 ? "выше +" + dy : (dy <= -3 ? "ниже " + dy : "на уровне");
-                entries.add(new Entry(p.getName().getString(), Math.round(client.player.distanceTo(p)) + "м (" + h + ")", nextAngle, nextY));
+                String dist = Math.round(client.player.distanceTo(p)) + "м";
+                String right = dy >= 3 ? dist + " (верх)" : (dy <= -3 ? dist + " (вниз)" : dist);
+                entries.add(new Entry(friend ? "★ " + name : name, right, nextAngle, nextY, friend));
             }
             smoothAngles.keySet().retainAll(aliveIds);
             smoothRowY.keySet().retainAll(aliveIds);
             boolean inChat = client.currentScreen instanceof ChatScreen;
             if (entries.isEmpty()) {
                 if (!inChat) { smoothCardH = -1.0F; return; }
-                entries.add(new Entry("Игрок", "0м (на уровне)", 0.0F, HEADER_H + PAD_Y));
+                entries.add(new Entry("Игрок", "0м", 0.0F, HEADER_H + PAD_Y, false));
             }
             renderEntries(drawContext, client, entries, inChat, lerpFactor);
         });
@@ -284,7 +349,7 @@ public class NearHudClient implements ClientModInitializer {
         drawSmoothText(ctx, titleTex, (lastBaseWidth - titleTex.w()) / 2, 2, 0xFFFFFFFF);
         ctx.fill(PAD_X - 2, HEADER_H + 2, lastBaseWidth - PAD_X + 2, HEADER_H + 3, 0x66000000 | getAccentRgb(0.15F));
         for (Entry e : entries) {
-            int rowArgb = 0xFF000000 | getAccentRgb(clamp(e.rowY() / Math.max(1.0F, lastBaseHeight), 0.0F, 1.0F));
+            int rowArgb = 0xFF000000 | (e.friend() ? FRIEND_RGB : getAccentRgb(clamp(e.rowY() / Math.max(1.0F, lastBaseHeight), 0.0F, 1.0F)));
             CachedText nt = getSmoothText(client, e.name(), false);
             CachedText rt = getSmoothText(client, e.right(), false);
             int ax = PAD_X + nt.w() + 8;
@@ -339,6 +404,12 @@ public class NearHudClient implements ClientModInitializer {
         ctx.drawTexture(RenderPipelines.GUI_TEXTURED, ct.id(), x, y, 0.0F, 0.0F, ct.w(), ct.h(), ct.w(), ct.h(), argb);
     }
 
+    private static String getFriendKeyLabel() {
+        if (bindingFriendKey) return "Нажми клавишу...";
+        if (friendKeyCode == GLFW.GLFW_KEY_UNKNOWN) return "Нет";
+        return InputUtil.Type.KEYSYM.createFromCode(friendKeyCode).getLocalizedText().getString();
+    }
+
     private static void drawMenu(DrawContext ctx, MinecraftClient client) {
         int mx = Math.round(menuX), my = Math.round(menuY);
         ctx.drawTexture(RenderPipelines.GUI_TEXTURED, COLOR_PANEL_ID, mx, my, 0.0F, 0.0F, MENU_WIDTH, MENU_HEIGHT, MENU_WIDTH, MENU_HEIGHT);
@@ -368,6 +439,15 @@ public class NearHudClient implements ClientModInitializer {
         ctx.fill(sx + 6, sy + PANEL_HEADER_H, sx + SIDE_WIDTH - 6, sy + PANEL_HEADER_H + 1, 0x66000000 | getAccentRgb(0.15F));
         drawSlider(ctx, client, sx + 7, sy + PANEL_HEADER_H + 5, SIDE_WIDTH - 14, "Игроки: " + maxPlayers, (maxPlayers - MIN_PLAYERS) / (float) (MAX_PLAYERS_LIMIT - MIN_PLAYERS), 0xFF000000 | getAccentRgb(0.35F));
         drawSlider(ctx, client, sx + 7, sy + PANEL_HEADER_H + 5 + SLIDER_BLOCK_H, SIDE_WIDTH - 14, "Блоки: " + maxDistance, (maxDistance - MIN_DISTANCE) / (float) (MAX_DISTANCE_LIMIT - MIN_DISTANCE), 0xFF000000 | getAccentRgb(0.75F));
+
+        int fy = sy + FRIENDS_TOP_OFFSET;
+        CachedText fTitle = getSmoothText(client, "Friends", true);
+        drawSmoothText(ctx, fTitle, sx + (SIDE_WIDTH - fTitle.w()) / 2, fy + 1, 0xFF000000 | FRIEND_RGB);
+        ctx.fill(sx + 6, fy + PANEL_HEADER_H - 1, sx + SIDE_WIDTH - 6, fy + PANEL_HEADER_H, 0x77000000 | FRIEND_RGB);
+        int fRows = fy + PANEL_HEADER_H + 2;
+        drawSmoothText(ctx, getSmoothText(client, "Добавить друга: (" + getFriendKeyLabel() + ")", false), sx + 6, fRows, bindingFriendKey ? (0xFF000000 | FRIEND_RGB) : 0xFFFFFFFF);
+        drawSmoothText(ctx, getSmoothText(client, "Друзей: " + FRIENDS.size() + " (ПКМ сброс)", false), sx + 6, fRows + FRIEND_ROW_H, 0xFFCCCCCC);
+        drawSmoothText(ctx, getSmoothText(client, "Только друзья: " + (friendsOnly ? "ВКЛ" : "ВЫКЛ"), false), sx + 6, fRows + FRIEND_ROW_H * 2, friendsOnly ? (0xFF000000 | FRIEND_RGB) : 0xFFFFFFFF);
     }
 
     private static void drawSlider(DrawContext ctx, MinecraftClient client, int x, int y, int w, String label, float frac, int accentArgb) {
@@ -470,9 +550,12 @@ public class NearHudClient implements ClientModInitializer {
         List<PlayerEntity> list = new ArrayList<>();
         double maxSq = (double) maxDistance * maxDistance;
         for (PlayerEntity p : client.world.getPlayers()) {
-            if (p != client.player && p.isAlive() && !p.isSpectator() && client.player.squaredDistanceTo(p) <= maxSq) list.add(p);
+            if (p == client.player || !p.isAlive() || p.isSpectator() || client.player.squaredDistanceTo(p) > maxSq) continue;
+            if (friendsOnly && !isFriend(p.getName().getString())) continue;
+            list.add(p);
         }
-        list.sort(Comparator.comparingDouble(client.player::squaredDistanceTo));
+        list.sort(Comparator.<PlayerEntity, Boolean>comparing(p -> !isFriend(p.getName().getString()))
+                .thenComparingDouble(client.player::squaredDistanceTo));
         return list.size() > maxPlayers ? list.subList(0, maxPlayers) : list;
     }
 
@@ -480,8 +563,15 @@ public class NearHudClient implements ClientModInitializer {
         float top = sideY + PANEL_HEADER_H + 4;
         if (mx < sideX + 4 || mx > sideX + SIDE_WIDTH - 4) return 0;
         if (my >= top && my < top + SLIDER_BLOCK_H) return 1;
-        if (my >= top + SLIDER_BLOCK_H && my <= sideY + SIDE_HEIGHT - 4) return 2;
+        if (my >= top + SLIDER_BLOCK_H && my < sideY + FRIENDS_TOP_OFFSET) return 2;
         return 0;
+    }
+
+    private static int getFriendRowAt(double mx, double my) {
+        float top = sideY + FRIENDS_TOP_OFFSET + PANEL_HEADER_H + 1;
+        if (mx < sideX + 4 || mx > sideX + SIDE_WIDTH - 4 || my < top || my > sideY + SIDE_HEIGHT - 3) return -1;
+        int row = (int) ((my - top) / FRIEND_ROW_H);
+        return (row >= 0 && row < 3) ? row : -1;
     }
 
     private static void updateSlider(int id, double mx) {
@@ -509,6 +599,14 @@ public class NearHudClient implements ClientModInitializer {
             maxPlayers = Math.max(MIN_PLAYERS, Math.min(MAX_PLAYERS_LIMIT, Integer.parseInt(p.getProperty("maxPlayers", "100"))));
             maxDistance = Math.max(MIN_DISTANCE, Math.min(MAX_DISTANCE_LIMIT, Integer.parseInt(p.getProperty("maxDistance", "200"))));
             nearEnabled = Boolean.parseBoolean(p.getProperty("enabled", "true"));
+            friendsOnly = Boolean.parseBoolean(p.getProperty("friendsOnly", "false"));
+            friendKeyCode = Integer.parseInt(p.getProperty("friendKey", Integer.toString(GLFW.GLFW_KEY_UNKNOWN)));
+            FRIENDS.clear();
+            String rawFriends = p.getProperty("friends", "");
+            for (String s : rawFriends.split(",")) {
+                 String item = s.trim().toLowerCase(Locale.ROOT);
+                if (!item.isEmpty()) FRIENDS.add(item);
+            }
         } catch (Exception ignored) {}
     }
 
@@ -521,9 +619,14 @@ public class NearHudClient implements ClientModInitializer {
         p.setProperty("maxPlayers", Integer.toString(maxPlayers));
         p.setProperty("maxDistance", Integer.toString(maxDistance));
         p.setProperty("enabled", Boolean.toString(nearEnabled));
+        p.setProperty("friendsOnly", Boolean.toString(friendsOnly));
+        p.setProperty("friendKey", Integer.toString(friendKeyCode));
+        p.setProperty("friends", String.join(",", FRIENDS));
         try {
             Files.createDirectories(CONFIG_PATH.getParent());
-            try (OutputStream out = Files.newOutputStream(CONFIG_PATH)) { p.store(out, "Near HUD settings"); }
+            try (OutputStream out = Files.newOutputStream(CONFIG_PATH)) {
+                p.store(out, "Near HUD settings");
+            }
         } catch (Exception ignored) {}
     }
 }
