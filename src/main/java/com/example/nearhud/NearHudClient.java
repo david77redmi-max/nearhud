@@ -18,9 +18,7 @@ import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
-import org.lwjgl.BufferUtils;
 import org.lwjgl.glfw.GLFW;
-import org.lwjgl.opengl.GL11;
 
 import java.awt.Color;
 import java.awt.Font;
@@ -30,7 +28,6 @@ import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -47,24 +44,32 @@ import java.util.UUID;
 public class NearHudClient implements ClientModInitializer {
     private static final int MIN_DISTANCE = 1, MAX_DISTANCE_LIMIT = 100;
     private static final int MIN_PLAYERS = 1, MAX_PLAYERS_LIMIT = 50;
-    private static final int PAD_X = 9, PAD_Y = 6, HEADER_H = 13, ROW_H = 11, SS = 4, BLUR_PAD = 6;
-    private static final float CORNER_RADIUS = 6.0F;
+    private static final int PAD_X = 10, PAD_Y = 7, HEADER_H = 13, ROW_H = 11, SS = 8, GLOW_PAD = 5;
+    private static final float CORNER_RADIUS = 8.5F, PANEL_RADIUS = 7.0F;
     private static final float MIN_SCALE = 0.10F, MAX_SCALE = 2.00F, SCALE_STEP = 0.01F;
 
     private static final String[] COLOR_NAMES = {
-            "Белый", "Мята", "Небо", "Золото", "Розовый", "Фиолетовый",
-            "Лайм", "Оранжевый", "Алый", "Бирюза", "Индиго", "Лёд"
+            "Белый", "Мята", "Небо", "Золото", "Розовый", "Фиолетовый", "Лайм", "Оранжевый", "Алый", "Бирюза",
+            "Индиго", "Лёд", "Снег", "Жемчуг", "Серебро", "Пепел", "Сталь", "Графит", "Изумруд", "Нефрит",
+            "Хвоя", "Олива", "Шалфей", "Фисташка", "Аква", "Лазурь", "Кобальт", "Сапфир", "Деним", "Ультрамарин",
+            "Янтарь", "Мёд", "Песок", "Лимон", "Канарейка", "Персик", "Коралл", "Лосось", "Мандарин", "Рубин",
+            "Вишня", "Малина", "Фуксия", "Пион", "Сакура", "Лаванда", "Сирень", "Аметист", "Слива", "Орхидея"
     };
     private static final int[] COLOR_RGB = {
-            0xFFFFFF, 0x69F0AE, 0x40C4FF, 0xFFD54F, 0xFF80AB, 0xB388FF,
-            0xB2FF59, 0xFFAB40, 0xFF5252, 0x18FFFF, 0x7C4DFF, 0xB3E5FC
+            0xFFFFFF, 0x69F0AE, 0x40C4FF, 0xFFD54F, 0xFF80AB, 0xB388FF, 0xB2FF59, 0xFFAB40, 0xFF5252, 0x18FFFF,
+            0x7C4DFF, 0xB3E5FC, 0xF5F7FA, 0xEAECEF, 0xCFD8DC, 0xB0BEC5, 0x90A4AE, 0x78909C, 0x00E676, 0x26A69A,
+            0x66BB6A, 0x9CCC65, 0xA5D6A7, 0xCCFF90, 0x00E5FF, 0x29B6F6, 0x2979FF, 0x448AFF, 0x5C6BC0, 0x536DFE,
+            0xFFC400, 0xFFD740, 0xFFE082, 0xFFEE58, 0xFFFF00, 0xFFCC80, 0xFF8A65, 0xFF9E80, 0xFF9100, 0xFF1744,
+            0xE91E63, 0xF50057, 0xFF4081, 0xF48FB1, 0xFCE4EC, 0xD1C4E9, 0xCE93D8, 0xEA80FC, 0xAA00FF, 0xE040FB
     };
-    private static final int MENU_ITEM_H = 11, MENU_WIDTH = 100, SLIDER_BLOCK_H = 19;
-    private static final int MENU_HEIGHT = COLOR_NAMES.length * MENU_ITEM_H + SLIDER_BLOCK_H * 2 + 8;
-
+    private static final int VISIBLE_COLORS = 12, MENU_ITEM_H = 11, MENU_WIDTH = 98;
+    private static final int MENU_HEIGHT = VISIBLE_COLORS * MENU_ITEM_H + 8;
+    private static final int SIDE_WIDTH = 96, SLIDER_BLOCK_H = 20, SIDE_HEIGHT = SLIDER_BLOCK_H * 2 + 12;
     private static final Path CONFIG_PATH = FabricLoader.getInstance().getConfigDir().resolve("nearhud.properties");
     private static final KeyBinding.Category NEAR_CATEGORY = new KeyBinding.Category(Identifier.of("nearhud", "main"));
     private static final Identifier CARD_TEX_ID = Identifier.of("nearhud", "card_bg");
+    private static final Identifier COLOR_PANEL_ID = Identifier.of("nearhud", "color_panel");
+    private static final Identifier SIDE_PANEL_ID = Identifier.of("nearhud", "side_panel");
     private static final Identifier ARROW_TEX_ID = Identifier.of("nearhud", "smooth_arrow");
 
     private static final Font UI_FONT = new Font("SansSerif", Font.BOLD, 30);
@@ -75,29 +80,27 @@ public class NearHudClient implements ClientModInitializer {
     private static KeyBinding toggleNearKey;
     private static boolean nearEnabled = true;
     private static float boxX = 6.0F, boxY = 52.0F, scale = 1.00F;
-    private static int colorIndex = 1, maxPlayers = 50, maxDistance = 100;
+    private static int colorIndex = 1, colorScroll = 0, maxPlayers = 50, maxDistance = 100;
     private static int lastBaseWidth = 150, lastBaseHeight = 34;
     private static float smoothCardH = -1.0F;
-    private static boolean dragging = false;
+    private static boolean dragging = false, colorMenuOpen = false;
     private static double dragOffsetX = 0.0, dragOffsetY = 0.0;
-    private static boolean colorMenuOpen = false;
     private static int activeSlider = 0;
-    private static float menuX = 0.0F, menuY = 0.0F;
+    private static float menuX = 0.0F, menuY = 0.0F, sideX = 0.0F, sideY = 0.0F;
 
-    private static NativeImageBackedTexture cardTexture, arrowTexture;
-    private static int texW = -1, texH = -1;
-    private static int[] blurSnap = new int[0];
-    private static int snapW = 0, snapH = 0;
-    private static long lastBlurMs = 0L;
+    private static NativeImageBackedTexture cardTexture, colorPanelTex, sidePanelTex, arrowTexture;
+    private static int texW = -1, texH = -1, panelAccent = -1;
     private static final Map<UUID, Float> smoothAngles = new HashMap<>();
     private static final Map<UUID, Float> smoothRowY = new HashMap<>();
     private static long lastFrameNanos = System.nanoTime();
+
     private record CachedText(Identifier id, int w, int h) {}
     private record Entry(String name, String right, float angleDeg, float rowY) {}
 
     @Override
     public void onInitializeClient() {
         loadConfig();
+        colorScroll = Math.max(0, Math.min(COLOR_NAMES.length - VISIBLE_COLORS, colorIndex - VISIBLE_COLORS / 2));
         toggleNearKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.nearhud.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_V, NEAR_CATEGORY));
 
@@ -130,13 +133,16 @@ public class NearHudClient implements ClientModInitializer {
                         int picked = getMenuIndexAt(click.x(), click.y());
                         if (picked >= 0) { colorIndex = picked; saveConfig(); return false; }
                     }
-                    if (!isInMenu(click.x(), click.y())) colorMenuOpen = false;
+                    if (!isInAnyMenu(click.x(), click.y())) colorMenuOpen = false;
                 }
                 if (isHovered(click.x(), click.y())) {
                     if (click.button() == 1) {
                         colorMenuOpen = !colorMenuOpen;
                         menuX = clamp((float) click.x(), 2.0F, Math.max(2.0F, scaledWidth - MENU_WIDTH - 2.0F));
                         menuY = clamp((float) click.y(), 2.0F, Math.max(2.0F, scaledHeight - MENU_HEIGHT - 2.0F));
+                        float rightX = menuX + MENU_WIDTH + 5.0F;
+                        sideX = (rightX + SIDE_WIDTH + 2.0F <= scaledWidth) ? rightX : Math.max(2.0F, menuX - SIDE_WIDTH - 5.0F);
+                        sideY = clamp(menuY, 2.0F, Math.max(2.0F, scaledHeight - SIDE_HEIGHT - 2.0F));
                         return false;
                     }
                     if (click.button() == 0) {
@@ -167,7 +173,13 @@ public class NearHudClient implements ClientModInitializer {
                 return true;
             });
             ScreenMouseEvents.allowMouseScroll(screen).register((s, mx, my, hAmt, vAmt) -> {
-                if (nearEnabled && isHovered(mx, my) && vAmt != 0.0) {
+                if (!nearEnabled || vAmt == 0.0) return true;
+                if (colorMenuOpen && isInColorMenu(mx, my)) {
+                    int step = vAmt > 0.0 ? -1 : 1;
+                    colorScroll = Math.max(0, Math.min(COLOR_NAMES.length - VISIBLE_COLORS, colorScroll + step));
+                    return false;
+                }
+                if (isHovered(mx, my)) {
                     float dir = vAmt > 0.0 ? 1.0F : -1.0F;
                     scale = Math.round(clamp(scale + dir * SCALE_STEP, MIN_SCALE, MAX_SCALE) * 100.0F) / 100.0F;
                     boxX = clamp(boxX, 0.0F, Math.max(0.0F, scaledWidth - lastBaseWidth * scale));
@@ -180,6 +192,7 @@ public class NearHudClient implements ClientModInitializer {
         });
         registerHud();
     }
+
     private static void registerHud() {
         HudRenderCallback.EVENT.register((drawContext, tickCounter) -> {
             MinecraftClient client = MinecraftClient.getInstance();
@@ -219,14 +232,11 @@ public class NearHudClient implements ClientModInitializer {
             renderEntries(drawContext, client, entries, inChat, lerpFactor);
         });
     }
-
     private static void renderEntries(DrawContext ctx, MinecraftClient client, List<Entry> entries, boolean inChat, float lerpFactor) {
         CachedText titleTex = getSmoothText(client, "Near", true);
         int maxW = titleTex.w();
         for (Entry e : entries) {
-            CachedText nt = getSmoothText(client, e.name(), false);
-            CachedText rt = getSmoothText(client, e.right(), false);
-            maxW = Math.max(maxW, nt.w() + 16 + rt.w());
+            maxW = Math.max(maxW, getSmoothText(client, e.name(), false).w() + 16 + getSmoothText(client, e.right(), false).w());
         }
         int targetH = HEADER_H + entries.size() * ROW_H + PAD_Y * 2 - 2;
         smoothCardH = smoothCardH < 0.0F ? targetH : smoothCardH + (targetH - smoothCardH) * lerpFactor;
@@ -239,10 +249,10 @@ public class NearHudClient implements ClientModInitializer {
         m.pushMatrix();
         m.translate(boxX, boxY);
         m.scale(scale, scale);
-        int cw = lastBaseWidth + BLUR_PAD * 2, ch = lastBaseHeight + BLUR_PAD * 2;
-        ctx.drawTexture(RenderPipelines.GUI_TEXTURED, CARD_TEX_ID, -BLUR_PAD, -BLUR_PAD, 0.0F, 0.0F, cw, ch, cw, ch);
+        int cw = lastBaseWidth + GLOW_PAD * 2, ch = lastBaseHeight + GLOW_PAD * 2;
+        ctx.drawTexture(RenderPipelines.GUI_TEXTURED, CARD_TEX_ID, -GLOW_PAD, -GLOW_PAD, 0.0F, 0.0F, cw, ch, cw, ch);
         drawSmoothText(ctx, titleTex, (lastBaseWidth - titleTex.w()) / 2, 2, 0xFFFFFFFF);
-        ctx.fill(PAD_X - 2, HEADER_H + 2, lastBaseWidth - PAD_X + 2, HEADER_H + 3, 0x48000000 | accent);
+        ctx.fill(PAD_X - 2, HEADER_H + 2, lastBaseWidth - PAD_X + 2, HEADER_H + 3, 0x66000000 | accent);
         for (Entry e : entries) {
             CachedText nt = getSmoothText(client, e.name(), false);
             CachedText rt = getSmoothText(client, e.right(), false);
@@ -266,7 +276,7 @@ public class NearHudClient implements ClientModInitializer {
         String key = (title ? "T:" : "B:") + text;
         CachedText hit = TEXT_CACHE.get(key);
         if (hit != null) return hit;
-        if (TEXT_CACHE.size() > 160) TEXT_CACHE.clear();
+        if (TEXT_CACHE.size() > 220) TEXT_CACHE.clear();
         Font font = title ? TITLE_FONT : UI_FONT;
         BufferedImage probe = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g0 = probe.createGraphics();
@@ -280,7 +290,7 @@ public class NearHudClient implements ClientModInitializer {
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
         g.setFont(font);
-        g.setColor(new Color(0, 0, 0, 130));
+        g.setColor(new Color(0, 0, 0, 145));
         g.drawString(text, 6, fm.getAscent() + 4);
         g.setColor(Color.WHITE);
         g.drawString(text, 4, fm.getAscent() + 2);
@@ -289,7 +299,7 @@ public class NearHudClient implements ClientModInitializer {
         for (int y = 0; y < ph; y++) for (int x = 0; x < pw; x++) ni.setColorArgb(x, y, bi.getRGB(x, y));
         Identifier id = Identifier.of("nearhud", "txt_" + (textSeq++));
         client.getTextureManager().registerTexture(id, new NativeImageBackedTexture(() -> "nearhud_txt", ni));
-        CachedText ct = new CachedText(id, Math.max(1, Math.round(pw / (float) SS)), Math.max(1, Math.round(ph / (float) SS)));
+        CachedText ct = new CachedText(id, Math.max(1, Math.round(pw / 4.0F)), Math.max(1, Math.round(ph / 4.0F)));
         TEXT_CACHE.put(key, ct);
         return ct;
     }
@@ -297,69 +307,57 @@ public class NearHudClient implements ClientModInitializer {
     private static void drawSmoothText(DrawContext ctx, CachedText ct, int x, int y, int argb) {
         ctx.drawTexture(RenderPipelines.GUI_TEXTURED, ct.id(), x, y, 0.0F, 0.0F, ct.w(), ct.h(), ct.w(), ct.h(), argb);
     }
+
     private static void drawMenu(DrawContext ctx, MinecraftClient client, int accentArgb) {
         int mx = Math.round(menuX), my = Math.round(menuY);
-        ctx.fill(mx, my, mx + MENU_WIDTH, my + MENU_HEIGHT, 0xC8101216);
-        for (int i = 0; i < COLOR_NAMES.length; i++) {
-            int iy = my + 2 + i * MENU_ITEM_H;
-            if (i == colorIndex) ctx.fill(mx + 2, iy, mx + MENU_WIDTH - 2, iy + MENU_ITEM_H, 0x33FFFFFF);
-            ctx.fill(mx + 5, iy + 3, mx + 11, iy + 9, 0xFF000000 | COLOR_RGB[i]);
-            drawSmoothText(ctx, getSmoothText(client, COLOR_NAMES[i], false), mx + 15, iy + 1, 0xFFFFFFFF);
+        ctx.drawTexture(RenderPipelines.GUI_TEXTURED, COLOR_PANEL_ID, mx, my, 0.0F, 0.0F, MENU_WIDTH, MENU_HEIGHT, MENU_WIDTH, MENU_HEIGHT);
+        for (int row = 0; row < VISIBLE_COLORS; row++) {
+            int idx = colorScroll + row;
+            if (idx >= COLOR_NAMES.length) break;
+            int iy = my + 4 + row * MENU_ITEM_H;
+            if (idx == colorIndex) ctx.fill(mx + 4, iy, mx + MENU_WIDTH - 8, iy + MENU_ITEM_H, 0x3AFFFFFF);
+            ctx.fill(mx + 6, iy + 3, mx + 12, iy + 9, 0xFF000000 | COLOR_RGB[idx]);
+            drawSmoothText(ctx, getSmoothText(client, COLOR_NAMES[idx], false), mx + 16, iy + 1, 0xFFFFFFFF);
         }
-        int sy1 = my + 4 + COLOR_NAMES.length * MENU_ITEM_H;
-        drawSlider(ctx, client, mx + 5, sy1, MENU_WIDTH - 10, "Игроки: " + maxPlayers, (maxPlayers - MIN_PLAYERS) / (float) (MAX_PLAYERS_LIMIT - MIN_PLAYERS), accentArgb);
-        drawSlider(ctx, client, mx + 5, sy1 + SLIDER_BLOCK_H, MENU_WIDTH - 10, "Блоки: " + maxDistance, (maxDistance - MIN_DISTANCE) / (float) (MAX_DISTANCE_LIMIT - MIN_DISTANCE), accentArgb);
+        int trackH = VISIBLE_COLORS * MENU_ITEM_H, thumbH = Math.max(14, (trackH * VISIBLE_COLORS) / COLOR_NAMES.length);
+        int maxScroll = Math.max(1, COLOR_NAMES.length - VISIBLE_COLORS);
+        int thumbY = my + 4 + ((trackH - thumbH) * colorScroll) / maxScroll;
+        ctx.fill(mx + MENU_WIDTH - 5, my + 4, mx + MENU_WIDTH - 3, my + 4 + trackH, 0x44FFFFFF);
+        ctx.fill(mx + MENU_WIDTH - 5, thumbY, mx + MENU_WIDTH - 3, thumbY + thumbH, accentArgb);
+
+        int sx = Math.round(sideX), sy = Math.round(sideY);
+        ctx.drawTexture(RenderPipelines.GUI_TEXTURED, SIDE_PANEL_ID, sx, sy, 0.0F, 0.0F, SIDE_WIDTH, SIDE_HEIGHT, SIDE_WIDTH, SIDE_HEIGHT);
+        drawSlider(ctx, client, sx + 7, sy + 6, SIDE_WIDTH - 14, "Игроки: " + maxPlayers, (maxPlayers - MIN_PLAYERS) / (float) (MAX_PLAYERS_LIMIT - MIN_PLAYERS), accentArgb);
+        drawSlider(ctx, client, sx + 7, sy + 6 + SLIDER_BLOCK_H, SIDE_WIDTH - 14, "Блоки: " + maxDistance, (maxDistance - MIN_DISTANCE) / (float) (MAX_DISTANCE_LIMIT - MIN_DISTANCE), accentArgb);
     }
 
     private static void drawSlider(DrawContext ctx, MinecraftClient client, int x, int y, int w, String label, float frac, int accentArgb) {
         drawSmoothText(ctx, getSmoothText(client, label, false), x, y - 1, 0xFFFFFFFF);
         int barY = y + 11, fillW = Math.round(w * clamp(frac, 0.0F, 1.0F));
-        ctx.fill(x, barY, x + w, barY + 4, 0x992B2F38);
+        ctx.fill(x, barY, x + w, barY + 4, 0xAA252A34);
         ctx.fill(x, barY, x + fillW, barY + 4, accentArgb);
         int knobX = Math.max(x, Math.min(x + w - 3, x + fillW - 1));
         ctx.fill(knobX, barY - 1, knobX + 3, barY + 5, 0xFFFFFFFF);
     }
-
-    private static void captureBlurredRegion(MinecraftClient client, int w, int h) {
-        long now = System.currentTimeMillis();
-        if (now - lastBlurMs < 50L && blurSnap.length == w * h && snapW == w && snapH == h) return;
-        lastBlurMs = now;
-        var win = client.getWindow();
-        int fbW = win.getFramebufferWidth(), fbH = win.getFramebufferHeight();
-        double sx = fbW / (double) Math.max(1, win.getScaledWidth());
-        double sy = fbH / (double) Math.max(1, win.getScaledHeight());
-        int rw = Math.max(1, Math.min(fbW, (int) Math.round(w * scale * sx)));
-        int rh = Math.max(1, Math.min(fbH, (int) Math.round(h * scale * sy)));
-        int rx = Math.max(0, Math.min(fbW - rw, (int) Math.round(boxX * sx)));
-        int ryGl = Math.max(0, fbH - Math.max(0, Math.min(fbH - rh, (int) Math.round(boxY * sy))) - rh);
-        ByteBuffer buf = BufferUtils.createByteBuffer(rw * rh * 4);
-        GL11.glReadPixels(rx, ryGl, rw, rh, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
-        int[] down = new int[w * h];
-        for (int y = 0; y < h; y++) {
-            int srcY = Math.min(rh - 1, (rh - 1) - (y * rh) / h);
-            for (int x = 0; x < w; x++) {
-                int idx = (srcY * rw + Math.min(rw - 1, (x * rw) / w)) * 4;
-                down[y * w + x] = ((buf.get(idx) & 0xFF) << 16) | ((buf.get(idx + 1) & 0xFF) << 8) | (buf.get(idx + 2) & 0xFF);
-            }
+    private static NativeImageBackedTexture buildRoundedPanel(int w, int h, float rad, int accentRgb, String label) {
+        int ss = 4, iw = w * ss, ih = h * ss;
+        NativeImage img = new NativeImage(iw, ih, true);
+        float bx = w * 0.5F - 0.5F, by = h * 0.5F - 0.5F;
+        int r0 = (accentRgb >> 16) & 0xFF, g0 = (accentRgb >> 8) & 0xFF, b0 = accentRgb & 0xFF;
+        for (int y = 0; y < ih; y++) for (int x = 0; x < iw; x++) {
+            float fx = (x + 0.5F) / ss, fy = (y + 0.5F) / ss;
+            float qx = Math.abs(fx - w * 0.5F) - bx + rad, qy = Math.abs(fy - h * 0.5F) - by + rad;
+            float d = (float) Math.hypot(Math.max(qx, 0.0F), Math.max(qy, 0.0F)) + Math.min(Math.max(qx, qy), 0.0F) - rad;
+            float outer = clamp(0.5F - d * ss * 0.5F, 0.0F, 1.0F);
+            if (outer <= 0.004F) { img.setColorArgb(x, y, 0); continue; }
+            float bBand = clamp(1.0F - Math.abs(d + 0.45F) / 0.55F, 0.0F, 1.0F);
+            int fr = Math.round(10 + (r0 - 10) * bBand * 0.85F), fg = Math.round(12 + (g0 - 12) * bBand * 0.85F), fb = Math.round(17 + (b0 - 17) * bBand * 0.85F);
+            int fa = Math.min(255, Math.round(outer * (216.0F + bBand * 39.0F)));
+            img.setColorArgb(x, y, (fa << 24) | (fr << 16) | (fg << 8) | fb);
         }
-        int[] tmp = new int[w * h];
-        int rad = 3;
-        for (int pass = 0; pass < 2; pass++) {
-            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
-                int sr = 0, sg = 0, sb = 0, cnt = 0;
-                for (int k = -rad; k <= rad; k++) { int c = down[y * w + Math.max(0, Math.min(w - 1, x + k))]; sr += (c >> 16) & 0xFF; sg += (c >> 8) & 0xFF; sb += c & 0xFF; cnt++; }
-                tmp[y * w + x] = ((sr / cnt) << 16) | ((sg / cnt) << 8) | (sb / cnt);
-            }
-            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
-                int sr = 0, sg = 0, sb = 0, cnt = 0;
-                for (int k = -rad; k <= rad; k++) { int c = tmp[Math.max(0, Math.min(h - 1, y + k)) * w + x]; sr += (c >> 16) & 0xFF; sg += (c >> 8) & 0xFF; sb += c & 0xFF; cnt++; }
-                down[y * w + x] = ((sr / cnt) << 16) | ((sg / cnt) << 8) | (sb / cnt);
-            }
-        }
-        blurSnap = down;
-        snapW = w;
-        snapH = h;
+        return new NativeImageBackedTexture(() -> label, img);
     }
+
     private static void ensureTextures(MinecraftClient client, int w, int h, int accentRgb) {
         if (arrowTexture == null) {
             int s = 32;
@@ -372,7 +370,18 @@ public class NearHudClient implements ClientModInitializer {
             arrowTexture = new NativeImageBackedTexture(() -> "nearhud_arrow", aImg);
             client.getTextureManager().registerTexture(ARROW_TEX_ID, arrowTexture);
         }
-        int cw = w + BLUR_PAD * 2, ch = h + BLUR_PAD * 2, iw = cw * SS, ih = ch * SS;
+        if (panelAccent != accentRgb || colorPanelTex == null || sidePanelTex == null) {
+            if (colorPanelTex != null) colorPanelTex.close();
+            if (sidePanelTex != null) sidePanelTex.close();
+            colorPanelTex = buildRoundedPanel(MENU_WIDTH, MENU_HEIGHT, PANEL_RADIUS, accentRgb, "nearhud_colors");
+            sidePanelTex = buildRoundedPanel(SIDE_WIDTH, SIDE_HEIGHT, PANEL_RADIUS, accentRgb, "nearhud_side");
+            client.getTextureManager().registerTexture(COLOR_PANEL_ID, colorPanelTex);
+            client.getTextureManager().registerTexture(SIDE_PANEL_ID, sidePanelTex);
+            panelAccent = accentRgb;
+        }
+        int cw = w + GLOW_PAD * 2, ch = h + GLOW_PAD * 2;
+        int effSs = (cw * ch > 85000) ? 4 : SS;
+        int iw = cw * effSs, ih = ch * effSs;
         if (cardTexture == null || texW != iw || texH != ih) {
             if (cardTexture != null) cardTexture.close();
             cardTexture = new NativeImageBackedTexture(() -> "nearhud_card", new NativeImage(iw, ih, true));
@@ -380,36 +389,32 @@ public class NearHudClient implements ClientModInitializer {
             texW = iw;
             texH = ih;
         }
-        captureBlurredRegion(client, w, h);
         NativeImage img = cardTexture.getImage();
-        float phase = (System.currentTimeMillis() % 2400L) / 2400.0F, bx = w * 0.5F - 0.5F, by = h * 0.5F - 0.5F, perim = Math.max(1.0F, 2.0F * (w + h));
+        float phase = (System.currentTimeMillis() % 2000L) / 2000.0F, bx = w * 0.5F - 0.5F, by = h * 0.5F - 0.5F, perim = Math.max(1.0F, 2.0F * (w + h));
+        float rad = Math.min(CORNER_RADIUS, Math.min(w, h) * 0.48F);
         int r0 = (accentRgb >> 16) & 0xFF, g0 = (accentRgb >> 8) & 0xFF, b0 = accentRgb & 0xFF;
         for (int y = 0; y < ih; y++) {
-            float fy = (y + 0.5F) / SS - BLUR_PAD;
-            int byIdx = Math.max(0, Math.min(h - 1, (int) fy));
+            float fy = (y + 0.5F) / effSs - GLOW_PAD;
             for (int x = 0; x < iw; x++) {
-                float fx = (x + 0.5F) / SS - BLUR_PAD;
-                float qx = Math.abs(fx - w * 0.5F) - bx + CORNER_RADIUS, qy = Math.abs(fy - h * 0.5F) - by + CORNER_RADIUS;
-                float d = (float) Math.hypot(Math.max(qx, 0.0F), Math.max(qy, 0.0F)) + Math.min(Math.max(qx, qy), 0.0F) - CORNER_RADIUS;
-                float outer = clamp(0.5F - d * SS * 0.5F, 0.0F, 1.0F);
-                if (outer <= 0.005F) {
-                    float halo = clamp(1.0F - d / (float) BLUR_PAD, 0.0F, 1.0F);
-                    int ha = Math.round(halo * halo * 0.36F * 165.0F);
-                    img.setColorArgb(x, y, ha > 0 ? ((ha << 24) | (r0 / 4 << 16) | (g0 / 4 << 8) | (b0 / 4)) : 0);
+                float fx = (x + 0.5F) / effSs - GLOW_PAD;
+                float qx = Math.abs(fx - w * 0.5F) - bx + rad, qy = Math.abs(fy - h * 0.5F) - by + rad;
+                float d = (float) Math.hypot(Math.max(qx, 0.0F), Math.max(qy, 0.0F)) + Math.min(Math.max(qx, qy), 0.0F) - rad;
+                float outer = clamp(0.5F - d * effSs * 0.5F, 0.0F, 1.0F);
+                if (outer <= 0.004F) {
+                    float halo = clamp(1.0F - d / (float) GLOW_PAD, 0.0F, 1.0F);
+                    int ha = Math.round(halo * halo * 0.30F * 145.0F);
+                    img.setColorArgb(x, y, ha > 0 ? ((ha << 24) | (r0 / 3 << 16) | (g0 / 3 << 8) | (b0 / 3)) : 0);
                     continue;
                 }
-                int bgSample = (snapW == w && snapH == h) ? blurSnap[byIdx * w + Math.max(0, Math.min(w - 1, (int) fx))] : 0x090B0F;
-                float frost = clamp(1.0F + d / 7.5F, 0.0F, 1.0F), bBand = clamp(1.0F - Math.abs(d + 0.45F) / 0.55F, 0.0F, 1.0F);
-                float pos = (fy <= 1.2F ? fx : fx >= w - 1.2F ? w + fy : fy >= h - 1.2F ? w + h + (w - fx) : 2 * w + h + (h - fy)) / perim;
-                float dist = Math.min(Math.abs(pos - phase), 1.0F - Math.abs(pos - phase)), shine = clamp(1.0F - dist / 0.14F, 0.0F, 1.0F);
+                float bBand = clamp(1.0F - Math.abs(d + 0.50F) / 0.85F, 0.0F, 1.0F);
+                float pos = (fy <= 1.5F ? fx : fx >= w - 1.5F ? w + fy : fy >= h - 1.5F ? w + h + (w - fx) : 2 * w + h + (h - fy)) / perim;
+                float dist = Math.min(Math.abs(pos - phase), 1.0F - Math.abs(pos - phase));
+                float shine = clamp(1.0F - dist / 0.22F, 0.0F, 1.0F);
                 shine = shine * shine * (3.0F - 2.0F * shine);
-                float t = 0.40F + 0.60F * shine;
-                int br = Math.round(r0 + (255 - r0) * t), bg = Math.round(g0 + (255 - g0) * t), bb = Math.round(b0 + (255 - b0) * t);
-                int glassR = Math.round(((bgSample >> 16) & 0xFF) * 0.36F + 6 + frost * 6);
-                int glassG = Math.round(((bgSample >> 8) & 0xFF) * 0.36F + 7 + frost * 7);
-                int glassB = Math.round((bgSample & 0xFF) * 0.36F + 11 + frost * 9);
-                int fr = Math.round(glassR + (br - glassR) * bBand), fg = Math.round(glassG + (bg - glassG) * bBand), fb = Math.round(glassB + (bb - glassB) * bBand);
-                int fa = Math.min(255, Math.round(outer * (196.0F + frost * 24.0F + bBand * (55.0F * shine + 35.0F))));
+                float t = 0.20F + 0.80F * shine;
+                int br = Math.min(255, Math.round(r0 + (255 - r0) * t)), bg = Math.min(255, Math.round(g0 + (255 - g0) * t)), bb = Math.min(255, Math.round(b0 + (255 - b0) * t));
+                int fr = Math.round(9 + (br - 9) * bBand), fg = Math.round(11 + (bg - 11) * bBand), fb = Math.round(16 + (bb - 16) * bBand);
+                int fa = Math.min(255, Math.round(outer * (212.0F + bBand * (43.0F * shine + 28.0F))));
                 img.setColorArgb(x, y, (fa << 24) | (fr << 16) | (fg << 8) | fb);
             }
         }
@@ -427,22 +432,22 @@ public class NearHudClient implements ClientModInitializer {
     }
 
     private static int getSliderAt(double mx, double my) {
-        float sy1 = menuY + 4 + COLOR_NAMES.length * MENU_ITEM_H;
-        if (mx < menuX + 3 || mx > menuX + MENU_WIDTH - 3) return 0;
-        if (my >= sy1 && my < sy1 + SLIDER_BLOCK_H) return 1;
-        if (my >= sy1 + SLIDER_BLOCK_H && my <= sy1 + SLIDER_BLOCK_H * 2) return 2;
+        if (mx < sideX + 4 || mx > sideX + SIDE_WIDTH - 4) return 0;
+        if (my >= sideY + 5 && my < sideY + 6 + SLIDER_BLOCK_H) return 1;
+        if (my >= sideY + 6 + SLIDER_BLOCK_H && my <= sideY + SIDE_HEIGHT - 4) return 2;
         return 0;
     }
 
     private static void updateSlider(int id, double mx) {
-        float frac = clamp((float) ((mx - (menuX + 5.0)) / (MENU_WIDTH - 10.0)), 0.0F, 1.0F);
+        float frac = clamp((float) ((mx - (sideX + 7.0)) / (SIDE_WIDTH - 14.0)), 0.0F, 1.0F);
         if (id == 1) maxPlayers = Math.round(MIN_PLAYERS + frac * (MAX_PLAYERS_LIMIT - MIN_PLAYERS));
         else if (id == 2) maxDistance = Math.round(MIN_DISTANCE + frac * (MAX_DISTANCE_LIMIT - MIN_DISTANCE));
     }
 
     private static boolean isHovered(double mx, double my) { return mx >= boxX && mx <= boxX + lastBaseWidth * scale && my >= boxY && my <= boxY + lastBaseHeight * scale; }
-    private static boolean isInMenu(double mx, double my) { return mx >= menuX && mx <= menuX + MENU_WIDTH && my >= menuY && my <= menuY + MENU_HEIGHT; }
-    private static int getMenuIndexAt(double mx, double my) { int i = (int) ((my - menuY - 2) / MENU_ITEM_H); return isInMenu(mx, my) && i >= 0 && i < COLOR_NAMES.length ? i : -1; }
+    private static boolean isInColorMenu(double mx, double my) { return mx >= menuX && mx <= menuX + MENU_WIDTH && my >= menuY && my <= menuY + MENU_HEIGHT; }
+    private static boolean isInAnyMenu(double mx, double my) { return isInColorMenu(mx, my) || (mx >= sideX && mx <= sideX + SIDE_WIDTH && my >= sideY && my <= sideY + SIDE_HEIGHT); }
+    private static int getMenuIndexAt(double mx, double my) { int row = (int) ((my - menuY - 4) / MENU_ITEM_H); int idx = colorScroll + row; return isInColorMenu(mx, my) && row >= 0 && row < VISIBLE_COLORS && idx < COLOR_NAMES.length ? idx : -1; }
     private static float clamp(float v, float min, float max) { return Math.max(min, Math.min(max, v)); }
     private static double wrapDegrees(double a) { double w = a % 360.0; return w >= 180.0 ? w - 360.0 : (w < -180.0 ? w + 360.0 : w); }
 
